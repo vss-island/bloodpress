@@ -396,3 +396,25 @@ test "a build never takes over a file that Bloodpress did not make" {
         assert std.sys.Fs.read_text("/out/notes.txt")? == "mine"
     }
 }
+
+test "file names keep their spaces and a folder of the site can become a file" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/static/ spaced.txt", "a")?
+        save("/in/static/foo/bar.txt", "b")?
+        write(build("/in", "/out")?)?
+        write(build("/in", "/out")?)?
+        std.sys.Fs.remove_tree("/in/static/foo")?
+        save("/in/static/foo", "c")?
+        save("/out/foo/mine.txt", "mine")?
+        let refused = try { write(build("/in", "/out")?)?; "" } catch { Problem { message } => message, _ => ? }
+        assert refused.contains("foo/mine.txt")
+        std.sys.Fs.remove("/out/foo/mine.txt")?
+        write(build("/in", "/out")?)?
+        assert std.sys.Fs.read_text("/out/foo")? == "c"
+        std.sys.Fs.remove("/in/static/ spaced.txt")?
+        write(build("/in", "/out")?)?
+        assert !std.sys.Fs.exists("/out/ spaced.txt")?
+    }
+}

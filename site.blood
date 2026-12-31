@@ -566,6 +566,19 @@ priv fn prune_empty_parents(root: str, rel: str) needs { std.sys.Fs } {
     }
 }
 
+/// Finds something at `rel` that the previous build didn't make. A folder is fine when all its files are from that build.
+priv fn foreign(root: str, rel: str, owned: Set<str>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let full = "$root/$rel"
+    if owned.contains(std.text.lower(rel)) || !std.sys.Fs.exists(full)? { return .None }
+    if !(std.sys.Fs.stat(full)?.kind is .Dir) { return .Some(rel.clone()) }
+    let entries = std.sys.Fs.list(full)?
+    if entries.is_empty() { return .Some(rel.clone()) }
+    for entry in entries {
+        if foreign(root, "$rel/${entry.name}", owned)? is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
 /// Writes a built site to disk, removing only stale files recorded in the previous build's manifest.
 pub fn write(b: Built) needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     let manifest_path = "${b.out}/$MANIFEST_FILE"
@@ -594,15 +607,14 @@ pub fn write(b: Built) needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     let owned: Set<str> = Set.new()
     if has_manifest {
         let prev = read_text(manifest_path, manifest_path)?
-        for old_rel in prev.lines() {
-            let rel = old_rel.trim()
+        for rel in prev.lines() {
             let _ = owned.insert(std.text.lower(rel))
-            if !rel.is_empty() && safe_rel_path(rel) && !keep.contains(rel) { stale.push(rel) }
+            if !rel.is_empty() && safe_rel_path(rel) && !keep.contains(rel) { stale.push(rel.clone()) }
         }
     }
     for rel in written {
-        if !owned.contains(std.text.lower(rel)) && std.sys.Fs.exists("${b.out}/$rel")? {
-            fail Problem { message: "\"${b.out}/$rel\" is a file that Bloodpress didn't make, and the site needs that name. Move or remove it and build again" }
+        if foreign(b.out, rel, owned)? is .Some(found) {
+            fail Problem { message: "\"${b.out}/$found\" is something that Bloodpress didn't make, and the site needs that name. Move or remove it and build again" }
         }
     }
     // Until the build is done the manifest lists old and new files, so a build that stops halfway leaves nothing untracked.
