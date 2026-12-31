@@ -1,0 +1,140 @@
+namespace bloodpress
+
+/// Noon on 2002-02-02.
+priv const MIDDAY: u64 = 1_012_651_200_000_000_000
+
+priv fn save(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = folder(path)
+    if !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
+    std.sys.write_text(path, text)?
+}
+
+priv fn save_blog() needs { std.sys.Fs } fails { std.sys.IoError } {
+    save("/in/bloodpress.toml", "title = \"Test Log\"\nauthor = \"Tester\"\naddress = \"https://example.test\"\n[[menu]]\nlabel = \"About\"\nurl = \"/about/\"\n[[menu]]\nlabel = \"Blog\"\nurl = \"/blog/\"\n")?
+    save("/in/content/posts/old.md", "---\ntitle: Old\ndate: 2001-01-01\ntags: [Go]\n---\nOld words\n")?
+    save("/in/content/posts/new.md", "---\ntitle: New\ndate: 2002-02-02\ntags: [Go, Rust]\ncategories: Tech\n---\nNew words\n")?
+    save("/in/content/posts/draft.md", "---\ntitle: Secret draft\ndate: 2001-03-03\ndraft: true\n---\n")?
+    save("/in/content/posts/later.md", "---\ntitle: Not yet\ndate: 2002-02-03\n---\n")?
+    save("/in/content/about.md", "---\ntitle: About\nintro: Hello there\n---\nMe\n")?
+    save("/in/content/archives.md", "---\ntitle: Blog\nurl: /blog/\nlayout: archives\n---\n")?
+    save("/in/static/icons/a.txt", "icon")?
+    save("/in/assets/css/base.css", ".base { a: b }\n")?
+    save("/in/assets/css/site.css", "/* gone */\n.mine { a: b }\n")?
+    save("/in/assets/js/sea.js", "sea()")?
+}
+
+priv fn build_problem(dir: str, to: str = "") -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process } {
+    try {
+        let _ = build(dir, to)?
+        ""
+    } catch {
+        Problem { message } => message,
+        std.sys.IoError { path, .. } => "io $path",
+    }
+}
+
+test "build writes every route and excludes drafts and future posts" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        let b = build("/in", "/out")?
+        write(b)?
+        assert b.pages == 11
+        for path in ["/", "/posts/old/", "/posts/new/", "/about/", "/blog/", "/posts/", "/tags/", "/tags/go/", "/tags/rust/", "/categories/", "/categories/tech/"] {
+            assert std.sys.Fs.read_text("/out${path}index.html")?.contains("Test Log")
+        }
+        let sitemap = std.sys.Fs.read_text("/out/sitemap.xml")?
+        assert sitemap.split("<loc>").len() == 12
+        for hidden in ["draft", "later"] {
+            assert !sitemap.contains(hidden)
+            assert !std.sys.Fs.exists("/out/posts/$hidden/index.html")?
+        }
+        assert !std.sys.Fs.read_text("/out/index.xml")?.contains("Secret draft")
+        assert std.sys.Fs.read_text("/out/icons/a.txt")? == "icon"
+        assert std.sys.Fs.read_text("/out/robots.txt")?.contains("https://example.test/sitemap.xml")
+    }
+}
+
+test "posts are ordered newest first and linked to neighbors" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        write(build("/in", "/out")?)?
+        let list = std.sys.Fs.read_text("/out/posts/index.html")?
+        assert list.find("/posts/new/")? < list.find("/posts/old/")?
+        assert std.sys.Fs.read_text("/out/posts/new/index.html")?.contains("href=\"/posts/old/\"")
+        assert std.sys.Fs.read_text("/out/posts/old/index.html")?.contains("href=\"/posts/new/\"")
+        let go = std.sys.Fs.read_text("/out/tags/go/index.html")?
+        assert go.contains("/posts/new/") && go.contains("/posts/old/")
+        assert !std.sys.Fs.read_text("/out/tags/rust/index.html")?.contains("/posts/old/")
+    }
+}
+
+test "include_drafts includes drafts and future posts" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        let b = build("/in", "/out", true)?
+        write(b)?
+        assert std.sys.Fs.exists("/out/posts/draft/index.html")?
+        assert std.sys.Fs.exists("/out/posts/later/index.html")?
+    }
+}
+
+test "custom css and js are hashed and linked" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        write(build("/in", "/out")?)?
+        let home = std.sys.Fs.read_text("/out/index.html")?
+        let css_files = std.sys.Fs.list("/out/assets/css")?
+        assert css_files.len() == 1
+        assert home.contains("/assets/css/${css_files[0].name}")
+        let css = std.sys.Fs.read_text("/out/assets/css/${css_files[0].name}")?
+        assert css == ".base { a: b }\n.mine { a: b }\n"
+        let js_files = std.sys.Fs.list("/out/js")?
+        assert js_files.len() == 1 && home.contains("/js/${js_files[0].name}")
+    }
+}
+
+test "missing or external media stops the build for non-drafts" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        for src in ["/images/gone.gif", "https://x/a.gif", "//x/a.gif", "images/a.gif"] {
+            save("/in/content/posts/extra.md", "---\ntitle: X\ndate: 2001-01-02\n---\n![Wow]($src)\n")?
+            assert !build_problem("/in", "/out").is_empty()
+        }
+        // Future post is checked; draft is skipped.
+        save("/in/content/posts/extra.md", "---\ntitle: X\ndate: 2003-01-02\n---\n![Wow](/images/gone.gif)\n")?
+        assert build_problem("/in", "/out").contains("gone.gif")
+        save("/in/content/posts/extra.md", "---\ntitle: X\ndraft: true\n---\n![Wow](/images/gone.gif)\n")?
+        assert build_problem("/in", "/out") == ""
+    }
+}
+
+test "output cannot overwrite source directory" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        for bad in ["/in", "/in/content", "/in/content/site", "/"] {
+            assert build_problem("/in", bad).contains("folder of its own")
+        }
+    }
+}
+
+test "serve answers routes and detects state changes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        let page = answer("/in", "/about/", false)
+        assert page.status == 200 && page.kind == "text/html; charset=utf-8"
+        assert answer("/in", "/about", false).body == page.body
+        assert answer("/in", "/", false).status == 200
+        assert answer("/in", "/nothing", false).status == 404
+        assert answer("/in", "/../bloodpress.toml", false).status == 404
+        let first = answer("/in", STATE, false).body
+        save("/in/content/about.md", "---\ntitle: About Updated\n---\nMe\n")?
+        assert answer("/in", STATE, false).body != first
+    }
+}

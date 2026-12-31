@@ -1,0 +1,35 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' package.blood)
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$version"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - run: blood build -o bloodpress
+      - name: Build the example
+        run: ./bloodpress build example
+  action:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        id: site
+        with:
+          directory: example
+      - run: test -f "$SITE/index.html"
+        env:
+          SITE: ${{ steps.site.outputs.path }}

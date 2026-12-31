@@ -1,0 +1,21 @@
+title = "Example Blog"
+description = "A small example blog built with Bloodpress."
+author = "Example Author"
+address = "https://example.com"
+theme = "theme.blood"
+
+[greeting]
+title = "Hi there!"
+body = "A blog written in Markdown with a theme written in Blood."
+
+[[menu]]
+label = "About"
+url = "/about/"
+
+[[menu]]
+label = "Blog"
+url = "/blog/"
+
+[[social]]
+name = "GitHub"
+url = "https://github.com/vss-island/bloodpress"

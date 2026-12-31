@@ -1,0 +1,114 @@
+namespace bloodpress.own
+
+priv fn sample_site() -> press.Site {
+    press.Site {
+        config: press.Config {
+            title: "Test Log"
+            logo_title: "Test Log"
+            description: "Notes"
+            author: "Tester"
+            address: "https://example.test"
+            language: "en"
+            posts_per_home: 5
+            menu: [press.MenuItem { label: "About", url: "/about/", icon: "" }]
+            greeting: press.Greeting { title: "Hi", body: "Welcome" }
+            socials: []
+            params: [press.Entry { key: "mood", value: "calm" }]
+        }
+        posts: []
+        pages: []
+        tags: []
+        categories: []
+        assets: press.Assets { stylesheet: "", scripts: [] }
+        partials: []
+        data: [press.Entry { key: "items", value: "{\"names\":[\"One\",\"Two\"]}" }]
+        year: 2026
+        today: "2026-12-31"
+    }
+}
+
+priv fn error_for(source: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    try {
+        let _ = render("theme.blood", source, sample_site())?
+        ""
+    } catch {
+        bloodpress.Problem { message } => message,
+        std.sys.IoError { path, .. } => "io $path",
+    }
+}
+
+test "a custom Blood theme can extend a built-in preset" {
+    provide { std.sys.Host } {
+        let src = "namespace theme\n\npub fn render(site: press.Site) -> press.Output {\n    press.paper().colors(\"#0b6e8a\", \"#ffe3a0\").css(\".x{color:red}\").render(site)\n}\n"
+        let out = render("theme.blood", src, sample_site())?
+        assert out.errors.is_empty()
+        assert out.files.any { f => f.path == "index.html" && f.text.contains("Test Log") }
+        assert out.files.any { f => f.path.ends_with(".css") && f.text.contains(".x{color:red}") }
+    }
+}
+
+test "a custom theme can emit custom HTML and read JSON data" {
+    provide { std.sys.Host } {
+        let src = r##"namespace theme
+pub fn render(site: press.Site) -> press.Output {
+    let out = press.Output.new()
+    let count = match site.data_json("items") {
+        .Some(v) => press.json_list(v, "names").len(),
+        .None => 0,
+    }
+    out.add_page("/", "<h1>${site.config.title}: $count (${site.param("mood")})</h1>")
+    out
+}
+"##
+        let out = render("theme.blood", src, sample_site())?
+        assert out.files.len() == 1
+        assert out.files[0].text == "<h1>Test Log: 2 (calm)</h1>"
+    }
+}
+
+test "a compile error names the user theme file" {
+    provide { std.sys.Host } {
+        let e = error_for("namespace theme\n\npub fn render(site: press.Site) -> press.Output { press.theme(\"#0b6e8a\", 3) }\n")
+        assert e.contains("theme.blood:3")
+        assert !e.contains("theme/theme.blood")
+    }
+}
+
+test "a theme cannot access files, env, process, stdio or foreign externs" {
+    provide { std.sys.Host } {
+        for body in [
+            "needs { std.sys.Fs } { let _ = std.sys.Fs.read_text(\"/etc/hostname\") ?? \"\"; press.Output.new() }"
+            "{ provide { std.sys.Host } { let _ = std.sys.Env.var(\"HOME\") ?? \"\"; press.Output.new() } }"
+            "{ provide { std.sys.SystemFs } { let _ = std.sys.Fs.read_text(\"/etc/hostname\") ?? \"\"; press.Output.new() } }"
+            "{ provide { std.sys.SystemProcess } { let _ = try std.sys.Process.run_status(std.sys.command(\"id\")); press.Output.new() } }"
+            "needs { std.sys.Stdio } { std.sys.Stdio.eprintln(\"nope\"); press.Output.new() }"
+        ] {
+            let e = error_for("namespace theme\n\npub fn render(site: press.Site) -> press.Output $body\n")
+            assert e.contains("no access to files")
+        }
+        let ext = error_for("namespace theme\n\nextern service C { fn getpid() -> i32 = \"getpid\" }\n\npub fn render(site: press.Site) -> press.Output { provide { std.Unsafe, C } { let _ = C.getpid(); press.Output.new() } }\n")
+        assert ext.contains("does not declare capabilities")
+    }
+}
+
+test "an infinite loop in a theme is stopped by the timeout" {
+    provide { std.sys.Host } {
+        let src = "namespace theme\n\npub fn render(site: press.Site) -> press.Output {\n    let i: u64 = 0\n    while i < 10 { i = i ^ 1 }\n    press.Output.new()\n}\n"
+        let e = try {
+            let _ = run_within("theme.blood", src, sample_site(), 60_000_000_000, 3_000_000_000)?
+            ""
+        } catch {
+            bloodpress.Problem { message } => message,
+            std.sys.IoError { path, .. } => "io $path",
+        }
+        assert e.contains("takes too long")
+    }
+}
+
+test "theme output cannot inject GitHub Actions commands" {
+    provide { std.sys.Host } {
+        let e = error_for("namespace theme\n\npub fn render(site: press.Site) -> press.Output { std.panic(\"no\\n::error::mine\") }\n")
+        assert e.contains(": :error: :mine")
+        assert !e.contains("::error")
+    }
+}

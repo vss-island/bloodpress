@@ -1,0 +1,111 @@
+/// Text helpers for Markdown rendering, syntax highlighting and file paths.
+namespace bloodpress
+
+pub fn emoji(source: str) -> str {
+    source.replace(":wave:", "👋").replace(":smile:", "😄")
+}
+
+pub fn smart(source: str) -> str { press.smart_quotes(source) }
+
+priv fn tone_class(tone: syntax.Tone) -> str {
+    match tone {
+        .Keyword | .Operator => "code-keyword",
+        .StringLit | .Constant => "code-string",
+        .Comment | .Info => "code-comment",
+        .Number => "code-number",
+        .Type | .Function | .Property => "code-name",
+        .Addition => "code-added",
+        .Deletion => "code-removed",
+        _ => "",
+    }
+}
+
+priv fn highlight_code(language: str, code: str) -> str {
+    let out = ""
+    let lexer = syntax.start(language)
+    for line in code.lines() {
+        let spans: Vec<syntax.Span> = []
+        syntax.lex_line(mut lexer, line, mut spans)
+        for span in spans {
+            let part = line[span.start..span.end].clone()
+            let class = tone_class(span.tone)
+            let text = html.escape_attr(part)
+            out.push(if class.is_empty() { text } else { "<span class=\"$class\">$text</span>" })
+        }
+        out.push("\n")
+    }
+    out
+}
+
+/// Syntax-highlights fenced code blocks that specify a language.
+pub fn highlight(source: str) -> str {
+    let opening = "<pre><code class=\"language-"
+    let out = ""
+    let from: u64 = 0
+    loop {
+        let start = source.find_from(opening, from) ?? break
+        let name_end = source.find_from("\">", start + opening.len()) ?? break
+        let end = source.find_from("</code></pre>", name_end) ?? break
+        let before: str = source[from..name_end + 2]
+        let language: str = source[start + opening.len()..name_end]
+        let code = source[name_end + 2..end].clone()
+        out.push(before)
+        out.push(highlight_code(language, html.decode_entities(code)))
+        from = end
+    }
+    out.push(source[from..source.len()])
+    out
+}
+
+/// A word as part of an address: `"Go fast"` -> `"go-fast"`.
+pub fn slugify(name: str) -> str { press.slugify(name) }
+
+/// Counts words in HTML outside of tags.
+pub fn count_words(source: str) -> u64 {
+    let words: u64 = 0
+    let in_tag = false
+    let in_word = false
+    for i in 0..source.len() {
+        let c = source.byte(i)
+        if c == '<' {
+            in_tag = true
+        } else if c == '>' {
+            in_tag = false
+        } else if !in_tag {
+            let space = c == ' ' || c == '\n' || c == '\t'
+            if !space && !in_word { words += 1 }
+            in_word = !space
+        }
+    }
+    words
+}
+
+/// Drops block comments, indentation and blank lines from a stylesheet.
+pub fn squeeze_css(source: str) -> str {
+    let bare = ""
+    let from: u64 = 0
+    loop {
+        let start = source.find_from("/*", from) ?? source.len()
+        bare.push(source[from..start])
+        if start == source.len() { break }
+        from = (source.find_from("*/", start) ?? source.len() - 2) + 2
+    }
+    let out = ""
+    for line in bare.lines() {
+        let kept = line.trim()
+        if !kept.is_empty() {
+            out.push(kept)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+/// Returns the parent folder portion of a `/`-separated path, or `""`.
+pub fn folder(path: str) -> str {
+    let end: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { end = i }
+    }
+    path[0..end].clone()
+}

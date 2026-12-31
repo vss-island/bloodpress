@@ -1,0 +1,392 @@
+/// Reads Markdown posts and pages, validates front matter and converts data files to JSON.
+namespace bloodpress
+
+/// A parsed post or page along with draft status.
+pub struct ParsedPage {
+    pub page: press.Page
+    pub hidden: bool
+}
+
+priv const BASE_PAGE_KEYS: str = "title date slug url summary description intro art scene cover layout tags categories category draft hidemeta disableShare"
+priv const COVER_KEYS: str = "image alt caption"
+
+priv fn field(doc: yaml.Doc, node: yaml.NodeId, key: str) -> str {
+    if doc.get(node, key) is .Some(id) && !doc.is_null(id) { doc.as_str(id) ?? "" } else { "" }
+}
+
+priv fn list_field(doc: yaml.Doc, node: yaml.NodeId, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(id) = doc.get(node, key) else { return out }
+    if doc.kind(id) == .Seq {
+        for i in 0..doc.child_count(id) {
+            if doc.at(id, i) is .Some(item) && doc.as_str(item) is .Some(text) { out.push(text) }
+        }
+    } else {
+        let text = field(doc, node, key)
+        if !text.is_empty() { out.push(text) }
+    }
+    out
+}
+
+priv fn parse_yaml(file: str, source: str) -> yaml.Doc fails { Problem } {
+    yaml.Doc.parse(source) catch {
+        e => fail Problem { message: "$file: line ${e.line}: ${e.msg}" },
+    }
+}
+
+priv fn check_keys(file: str, doc: yaml.Doc, node: yaml.NodeId, known: Vec<str>, place: str) fails { Problem } {
+    if doc.kind(node) != .Map {
+        fail Problem { message: "$file: $place should be a list of `name: value`" }
+    }
+    for i in 0..doc.child_count(node) / 2 {
+        let key = if doc.at(node, i * 2) is .Some(id) { doc.as_str(id) ?? "" } else { "" }
+        if !known.contains(key) {
+            fail Problem { message: "$file: $place has `$key`, which this builder doesn't know" }
+        }
+    }
+}
+
+priv fn is_leap(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+priv fn days_in_month(year: i32, month: u64) -> u64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => if is_leap(year) { 29 } else { 28 },
+        _ => 0,
+    }
+}
+
+priv fn parse_date(file: str, text: str) -> Option<press.Date> fails { Problem } {
+    if text.is_empty() { return .None }
+    let parts = text.split("-")
+    if parts.len() == 3 {
+        let year = std.num.parse_u64(parts[0]) ?? 0
+        let month = std.num.parse_u64(parts[1]) ?? 0
+        let day = std.num.parse_u64(parts[2]) ?? 0
+        if year > 0 && year < 10_000 && month >= 1 && month <= 12 && day >= 1 && day <= days_in_month(year.to_i32(), month) {
+            return .Some(press.Date { year: year.to_i32(), month, day })
+        }
+    }
+    fail Problem { message: "$file: the date should look like 2026-12-31, not $text" }
+}
+
+/// Extracts `name="..."` from a tag, preserving escaped quotes (`\"`).
+priv fn attribute(tag: str, name: str) -> str {
+    let key = "$name=\""
+    let start = (tag.find(key) ?? return "") + key.len()
+    let end = tag.find_from("\"", start) ?? return ""
+    while end > start && tag.byte(end - 1) == '\\' {
+        end = tag.find_from("\"", end + 1) ?? return ""
+    }
+    tag[start..end].clone()
+}
+
+priv fn markdown(source: str) -> str {
+    let options = md.Options { flavor: .Gfm, unsafe_html: true, heading_ids: true }
+    smart(md.to_html_with(emoji(source), options))
+}
+
+priv fn figure(open: str, src: str, alt: str, caption: str) -> str {
+    let words = if caption.is_empty() { "" } else { "<figcaption>${markdown(caption)}</figcaption>" }
+    "$open src=\"${html.escape_attr(src)}\" alt=\"${html.escape_attr(alt)}\">$words</figure>"
+}
+
+priv fn parse_cover(file: str, doc: yaml.Doc, root: yaml.NodeId) -> str fails { Problem } {
+    let .Some(cover) = doc.get(root, "cover") else { return "" }
+    check_keys(file, doc, cover, COVER_KEYS.split(" "), "the cover")?
+    let src = field(doc, cover, "image")
+    if src.is_empty() { fail Problem { message: "$file: the cover has no image" } }
+    figure("<figure class=\"cover\"><img", src, field(doc, cover, "alt"), field(doc, cover, "caption"))
+}
+
+/// Extracts the `src` of every `<img>`, `<source>`, `<video>`, and `<audio>` tag in HTML.
+pub fn media(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in ["img", "source", "video", "audio"] {
+        let parts = body.split("<$name")
+        for i in 1..parts.len() {
+            let end = parts[i].find(">") ?? parts[i].len()
+            let tag: str = parts[i][0..end]
+            let src = attribute(tag, " src")
+            if !src.is_empty() || name == "img" || name == "source" { out.push(src) }
+        }
+    }
+    out
+}
+
+priv fn parse_shortcode(index: u64, raw: str, file: str) -> press.Shortcode {
+    let inner = raw.clone()
+    if inner.starts_with("{{<") { inner = inner[3..inner.len()].clone() }
+    if inner.ends_with(">}}") { inner = inner[0..inner.len() - 3].clone() }
+    let trimmed = inner.trim()
+    let split = trimmed.find(" ") ?? trimmed.len()
+    let name: str = trimmed[0..split].clone()
+    let args: str = if split < trimmed.len() { trimmed[split + 1..trimmed.len()].trim() } else { "" }
+    press.Shortcode { index, raw: raw.clone(), name, args, file: file.clone() }
+}
+
+/// Renders built-in shortcodes (`figure`, `video`, `audio`), or returns `.None` to pass to the theme.
+priv fn builtin_shortcode(tag: str) -> Option<str> {
+    if tag.starts_with("{{< figure ") {
+        let caption = attribute(tag, "caption").replace("\\\"", "\"")
+        return .Some(figure("<figure><img loading=\"lazy\"", attribute(tag, "src"), attribute(tag, "alt"), caption))
+    }
+    if tag.starts_with("{{< video ") {
+        return .Some("<video controls preload=\"metadata\" src=\"${html.escape_attr(attribute(tag, "src"))}\"></video>")
+    }
+    if tag.starts_with("{{< audio ") {
+        return .Some("<audio controls preload=\"metadata\" src=\"${html.escape_attr(attribute(tag, "src"))}\"></audio>")
+    }
+    .None
+}
+
+/// Converts Markdown body to HTML, expanding built-in shortcodes and preserving custom ones for themes.
+priv fn render_body(file: str, source: str) -> (str, Vec<press.Shortcode>) {
+    let text = ""
+    let blocks: Vec<str> = []
+    let custom: Vec<press.Shortcode> = []
+    for line in source.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("{{<") && trimmed.ends_with(">}}") {
+            match builtin_shortcode(trimmed) {
+                .Some(rendered) => {
+                    text.push("<!--bp-builtin-${blocks.len()}-->\n")
+                    blocks.push(rendered)
+                },
+                .None => {
+                    let idx = custom.len()
+                    text.push("<!--bp-shortcode-$idx-->\n")
+                    custom.push(parse_shortcode(idx, trimmed, file))
+                },
+            }
+        } else {
+            text.push(line)
+            text.push("\n")
+        }
+    }
+    let out = markdown(text)
+    for i in 0..blocks.len() {
+        out = out.replace("<!--bp-builtin-$i-->", blocks[i])
+    }
+    (link_headings(highlight(out)), custom)
+}
+
+priv fn link_headings(source: str) -> str {
+    let out = ""
+    for line in source.lines() {
+        let id = if line.starts_with("<h") { attribute(line, " id") } else { "" }
+        if !id.is_empty() && line.len() > 5 && line.starts_with("<h${line[2..3]} id=") && line.ends_with("</h${line[2..3]}>") {
+            let head: str = line[0..line.len() - 5]
+            let tail: str = line[line.len() - 5..line.len()]
+            out.push("$head<a hidden class=\"anchor\" aria-hidden=\"true\" href=\"#$id\">#</a>$tail\n")
+        } else {
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+priv fn page_slug(file: str) -> str {
+    let name = file.clone()
+    if (try name.rfind("/")) is .Ok(slash) {
+        name = name[slash + 1..name.len()].clone()
+    }
+    if name.ends_with(".md") {
+        name = name[0..name.len() - 3].clone()
+    }
+    slugify(name)
+}
+
+/// Parses a single Markdown post or page.
+pub fn parse_page(file: str, source: str, is_post: bool, extra_keys: Vec<str>, strict_keys: bool) -> ParsedPage fails { Problem } {
+    if !source.starts_with("---\n") { fail Problem { message: "$file: it should start with ---" } }
+    let end = source.find_from("\n---", 3) catch {
+        NotFound {} => fail Problem { message: "$file: the front matter has no closing ---" },
+    }
+    let head: str = source[4..end + 1]
+    let rest: str = source[end + 4..source.len()]
+    let doc = parse_yaml(file, head)?
+    let .Some(root) = doc.root_id() else { fail Problem { message: "$file: the front matter is empty" } }
+    if strict_keys {
+        let known = BASE_PAGE_KEYS.split(" ")
+        for k in extra_keys {
+            if !known.contains(k) { known.push(k.clone()) }
+        }
+        check_keys(file, doc, root, known, "the front matter")?
+    }
+    let url = field(doc, root, "url")
+    let given = field(doc, root, "slug")
+    let slug = if given.is_empty() { page_slug(file) } else { given }
+    let path = if is_post {
+        "/posts/$slug/"
+    } else if url.is_empty() {
+        "/$slug/"
+    } else if url.ends_with("/") {
+        url.clone()
+    } else {
+        "$url/"
+    }
+    let (body, shortcodes) = render_body(file, rest)
+    let word_count = count_words(body)
+    let minutes = (word_count + 212) / 213
+    let summary = smart(field(doc, root, "summary"))
+    let described = field(doc, root, "description")
+    let intro = field(doc, root, "intro")
+    let extra: Vec<press.Entry> = []
+    if doc.kind(root) == .Map {
+        for i in 0..doc.child_count(root) / 2 {
+            let key = if doc.at(root, i * 2) is .Some(id) { doc.as_str(id) ?? "" } else { "" }
+            if key == "art" || key == "scene" || extra_keys.contains(key) {
+                let value = field(doc, root, key)
+                if !value.is_empty() { extra.push(press.Entry { key, value }) }
+            }
+        }
+    }
+    ParsedPage {
+        page: press.Page {
+            title: field(doc, root, "title")
+            description: if described.is_empty() { summary.clone() } else { described }
+            summary
+            intro: if intro.is_empty() { "" } else { markdown(intro) }
+            path
+            date: parse_date(file, field(doc, root, "date"))?
+            cover: parse_cover(file, doc, root)?
+            layout: field(doc, root, "layout")
+            is_post
+            hide_meta: field(doc, root, "hidemeta") == "true"
+            hide_share: field(doc, root, "disableShare") == "true"
+            tags: list_field(doc, root, "tags")
+            categories: list_field(doc, root, "categories")
+            extra
+            body
+            minutes
+            word_count
+            shortcodes
+            source_file: file.clone()
+        }
+        hidden: field(doc, root, "draft") == "true"
+    }
+}
+
+priv fn push_yaml_json(doc: yaml.Doc, id: yaml.NodeId, mut out: std.bytes.Bytes) {
+    match doc.kind(id) {
+        .Doc => {
+            if doc.first_child(id) is .Some(child) {
+                push_yaml_json(doc, child, mut out)
+            } else {
+                out.push_str("null")
+            }
+        },
+        .Map => {
+            out.push_str("{")
+            let pairs = doc.child_count(id) / 2
+            for i in 0..pairs {
+                if i > 0 { out.push_str(",") }
+                let key = if doc.at(id, i * 2) is .Some(k) { doc.as_str(k) ?? "" } else { "" }
+                std.json.push_str(mut out, key)
+                out.push_str(":")
+                if doc.at(id, i * 2 + 1) is .Some(val) {
+                    push_yaml_json(doc, val, mut out)
+                } else {
+                    out.push_str("null")
+                }
+            }
+            out.push_str("}")
+        },
+        .Seq => {
+            out.push_str("[")
+            let count = doc.child_count(id)
+            for i in 0..count {
+                if i > 0 { out.push_str(",") }
+                if doc.at(id, i) is .Some(item) {
+                    push_yaml_json(doc, item, mut out)
+                } else {
+                    out.push_str("null")
+                }
+            }
+            out.push_str("]")
+        },
+        .Alias => {
+            if doc.resolve(id) is .Some(target) {
+                push_yaml_json(doc, target, mut out)
+            } else {
+                out.push_str("null")
+            }
+        },
+        .Scalar => {
+            let style = doc.scalar_style(id)
+            if style != .Plain {
+                std.json.push_str(mut out, doc.as_str(id) ?? "")
+            } else if doc.is_null(id) {
+                out.push_str("null")
+            } else if doc.as_bool(id) is .Some(b) {
+                out.push_str(if b { "true" } else { "false" })
+            } else if doc.as_i64(id) is .Some(n) {
+                out.push_str("$n")
+            } else if doc.as_f64(id) is .Some(f) {
+                out.push_str("$f")
+            } else {
+                std.json.push_str(mut out, doc.as_str(id) ?? "")
+            }
+        },
+    }
+}
+
+/// Converts a YAML data file to JSON for `site.data`.
+pub fn yaml_to_json(file: str, source: str) -> str fails { Problem } {
+    let doc = parse_yaml(file, source)?
+    let .Some(root) = doc.root_id() else { return "null" }
+    let out = std.bytes.Bytes.new()
+    push_yaml_json(doc, root, mut out)
+    out.to_str() catch { _ => fail Problem { message: "$file: produced invalid UTF-8" } }
+}
+
+priv fn push_toml_json(v: toml.Value, mut out: std.bytes.Bytes) {
+    match v {
+        .Str { v: s } => std.json.push_str(mut out, s),
+        .Int { v: n } => out.push_str("$n"),
+        .Float { v: f } => out.push_str("$f"),
+        .Bool { v: b } => out.push_str(if b { "true" } else { "false" }),
+        .DateTime { raw, .. } => std.json.push_str(mut out, raw),
+        .Array { items } => {
+            out.push_str("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push_str(",") }
+                push_toml_json(items[i], mut out)
+            }
+            out.push_str("]")
+        },
+        .Table { entries } => {
+            out.push_str("{")
+            for i in 0..entries.len() {
+                if i > 0 { out.push_str(",") }
+                std.json.push_str(mut out, entries[i].key)
+                out.push_str(":")
+                push_toml_json(entries[i].value, mut out)
+            }
+            out.push_str("}")
+        },
+    }
+}
+
+/// Converts a TOML data file to JSON for `site.data`.
+pub fn toml_to_json(file: str, source: str) -> str fails { Problem } {
+    let doc = try { toml.parse(source)? } catch {
+        toml.Error { line, msg, .. } => fail Problem { message: "$file:$line: $msg" },
+    }
+    let out = std.bytes.Bytes.new()
+    push_toml_json(doc, mut out)
+    out.to_str() catch { _ => fail Problem { message: "$file: produced invalid UTF-8" } }
+}
+
+/// Validates a JSON data file and returns its normalized text.
+pub fn validate_json(file: str, source: str) -> str fails { Problem } {
+    let _ = try { std.json.Value.parse(source)? } catch {
+        e => fail Problem { message: "$file: invalid JSON: $e" },
+    }
+    source.clone()
+}

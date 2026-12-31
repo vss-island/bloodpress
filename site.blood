@@ -1,0 +1,301 @@
+/// Reads a Bloodpress project directory, runs its theme and writes the generated site.
+namespace bloodpress
+
+/// A static file copied verbatim from `static/` into the output directory.
+pub struct StaticFile {
+    pub path: str
+    pub from: str
+}
+
+/// A built site ready to be written to disk or served over HTTP.
+pub struct Built {
+    pub out: str
+    pub files: Vec<press.File>
+    pub static_files: Vec<StaticFile>
+    pub pages: u64
+}
+
+priv fn names(dir: str, ending: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    if !std.sys.Fs.exists(dir)? { return out }
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.kind is .File && entry.name.ends_with(ending) { out.push(entry.name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+priv fn read_text(path: str, shown: str) -> str needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail Problem { message: "$shown can't be read. Is it there?" },
+        std.Malformed { .. } => fail Problem { message: "$shown isn't UTF-8 text" },
+    }
+}
+
+priv fn hash16(text: str) -> str {
+    let hex = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text)))
+    hex[0..16].clone()
+}
+
+priv fn collect_static(top: str, rel: str, mut out: Vec<StaticFile>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = if rel.is_empty() { top.clone() } else { "$top/$rel" }
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name.starts_with(".") { continue }
+        let path = if rel.is_empty() { entry.name.clone() } else { "$rel/${entry.name}" }
+        if entry.kind is .Dir {
+            collect_static(top, path, mut out)?
+        } else if entry.kind is .File {
+            out.push(StaticFile { path, from: "$top/$rel${if rel.is_empty() { "" } else { "/" }}${entry.name}" })
+        }
+    }
+}
+
+priv fn collect_partials(top: str, rel: str, mut out: Vec<press.Entry>) needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let dir = if rel.is_empty() { top.clone() } else { "$top/$rel" }
+    let entries = std.sys.Fs.list(dir)?
+    let sorted: Vec<str> = []
+    let is_dir: Map<str, bool> = Map.new()
+    for entry in entries {
+        if entry.name.starts_with(".") { continue }
+        sorted.push(entry.name.clone())
+        is_dir.insert(entry.name.clone(), entry.kind is .Dir)
+    }
+    sorted.sort()
+    for name in sorted {
+        let path = if rel.is_empty() { name.clone() } else { "$rel/$name" }
+        if is_dir.lookup(name) ?? false {
+            collect_partials(top, path, mut out)?
+        } else {
+            out.push(press.Entry { key: path.clone(), value: read_text("$top/$path", "partials/$path")? })
+        }
+    }
+}
+
+priv fn collect_data(dir: str) -> Vec<press.Entry> needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let out: Vec<press.Entry> = []
+    if !std.sys.Fs.exists(dir)? { return out }
+    let files: Vec<str> = []
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.kind is .File && !entry.name.starts_with(".") { files.push(entry.name.clone()) }
+    }
+    files.sort()
+    for name in files {
+        let full = "$dir/$name"
+        if name.ends_with(".yaml") {
+            let key: str = name[0..name.len() - 5].clone()
+            out.push(press.Entry { key, value: yaml_to_json(name, read_text(full, name)?)? })
+        } else if name.ends_with(".yml") {
+            let key: str = name[0..name.len() - 4].clone()
+            out.push(press.Entry { key, value: yaml_to_json(name, read_text(full, name)?)? })
+        } else if name.ends_with(".toml") {
+            let key: str = name[0..name.len() - 5].clone()
+            out.push(press.Entry { key, value: toml_to_json(name, read_text(full, name)?)? })
+        } else if name.ends_with(".json") {
+            let key: str = name[0..name.len() - 5].clone()
+            out.push(press.Entry { key, value: validate_json(name, read_text(full, name)?)? })
+        }
+    }
+    out
+}
+
+priv fn check_media(static_dir: str, file: str, page: press.Page) needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    for src in media("${page.cover}${page.body}") {
+        if !src.starts_with("/") || src.starts_with("//") {
+            fail Problem { message: "$file: save the picture, video or sound `$src` in static/ and point to it from there, like /images/name.gif" }
+        }
+        if !std.sys.Fs.exists("$static_dir$src")? {
+            fail Problem { message: "$file: static$src doesn't exist" }
+        }
+    }
+}
+
+priv fn newest_first(a: press.Page, b: press.Page) -> Ordering {
+    let day_a = if a.date is .Some(d) { press.days_from_date(d) } else { 0i64 }
+    let day_b = if b.date is .Some(d) { press.days_from_date(d) } else { 0i64 }
+    if day_a != day_b {
+        day_b.cmp(day_a)
+    } else {
+        a.path.cmp(b.path)
+    }
+}
+
+priv fn build_terms(posts: Vec<press.Page>, tags: bool) -> Vec<press.Term> {
+    let grouped: std.OrderedMap<str, Vec<u64>> = std.OrderedMap.new()
+    for i in 0..posts.len() {
+        let items = if tags { posts[i].tags.clone() } else { posts[i].categories.clone() }
+        for term in items {
+            let list = grouped.get_cloned(term) ?? []
+            list.push(i)
+            grouped.insert(term.clone(), list)
+        }
+    }
+    let out: Vec<press.Term> = []
+    for name in grouped.keys() {
+        let indices = grouped.get_cloned(name) ?? []
+        out.push(press.Term { name: name.clone(), slug: slugify(name), posts: indices })
+    }
+    out
+}
+
+priv fn under(path: str, base: str) -> bool {
+    path == base || base == "/" || path.starts_with("$base/")
+}
+
+priv fn safe_rel_path(path: str) -> bool {
+    if path.is_empty() || path.starts_with("/") || path.contains("\\") { return false }
+    for part in path.split("/") {
+        if part == ".." { return false }
+    }
+    true
+}
+
+priv fn read_custom_assets(assets_dir: str, mut files: Vec<press.File>) -> press.Assets needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let stylesheet = ""
+    let css_dir = "$assets_dir/css"
+    if std.sys.Fs.exists(css_dir)? {
+        let css_names = names(css_dir, ".css")?
+        if !css_names.is_empty() {
+            let css = ""
+            for name in css_names {
+                css.push(squeeze_css(read_text("$css_dir/$name", "assets/css/$name")?))
+            }
+            let rel = "assets/css/stylesheet.${hash16(css)}.css"
+            files.push(press.File { path: rel.clone(), text: css })
+            stylesheet = "/$rel"
+        }
+    }
+    let scripts: Vec<press.Entry> = []
+    let js_dir = "$assets_dir/js"
+    if std.sys.Fs.exists(js_dir)? {
+        for name in names(js_dir, ".js")? {
+            let js = read_text("$js_dir/$name", "assets/js/$name")?
+            let base: str = name[0..name.len() - 3].clone()
+            let rel = "js/$base.${hash16(js)}.js"
+            files.push(press.File { path: rel.clone(), text: js })
+            scripts.push(press.Entry { key: base, value: "/$rel" })
+        }
+    }
+    press.Assets { stylesheet, scripts }
+}
+
+/// Builds a Bloodpress blog from `dir` without writing output files.
+pub fn build(dir: str, to: str = "", include_drafts: bool = false) -> Built needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cfg = Config.parse(read_text(std.path.join(dir, "bloodpress.toml"), "bloodpress.toml")?)?
+    let source = std.path.normalize(std.path.join(dir, cfg.source))
+    let posts_dir = std.path.normalize(std.path.join(source, cfg.posts))
+    let static_dir = std.path.normalize(std.path.join(dir, cfg.static_dir))
+    let assets_dir = std.path.normalize(std.path.join(dir, cfg.assets_dir))
+    let partials_dir = std.path.normalize(std.path.join(dir, cfg.partials_dir))
+    let data_dir = std.path.normalize(std.path.join(dir, cfg.data_dir))
+    let out = std.path.normalize(if to.is_empty() { std.path.join(dir, cfg.out) } else { to.clone() })
+    let norm_dir = std.path.normalize(dir)
+    if out == norm_dir || under(out, source) || under(source, out) {
+        fail Problem { message: "The site can't go to \"$out\". It needs a folder of its own, outside of ${cfg.source}" }
+    }
+
+    let today_days = std.time.wall_ns() / 86_400_000_000_000
+    let today_civil = std.time.civil_from_days(today_days)
+    let today_str = press.iso_date(press.Date { year: today_civil.year, month: today_civil.month.to_u64(), day: today_civil.day.to_u64() })
+
+    let posts: Vec<press.Page> = []
+    for name in names(posts_dir, ".md")? {
+        let rel = "${cfg.source}/${cfg.posts}/$name"
+        let parsed = parse_page(rel, read_text("$posts_dir/$name", rel)?, true, cfg.fields, cfg.strict_front_matter)?
+        if !parsed.hidden && cfg.strict_media { check_media(static_dir, rel, parsed.page)? }
+        let later = parsed.page.date is .Some(d) && press.days_from_date(d) > today_days
+        if (!parsed.hidden || include_drafts) && (!later || include_drafts) {
+            posts.push(parsed.page)
+        }
+    }
+    posts.sort_by { a, b => newest_first(a, b) }
+
+    let pages: Vec<press.Page> = []
+    for name in names(source, ".md")? {
+        let rel = "${cfg.source}/$name"
+        let parsed = parse_page(rel, read_text("$source/$name", rel)?, false, cfg.fields, cfg.strict_front_matter)?
+        if parsed.hidden && !include_drafts { continue }
+        if cfg.strict_media { check_media(static_dir, rel, parsed.page)? }
+        pages.push(parsed.page)
+    }
+    pages.sort_by { a, b => a.path.cmp(b.path) }
+
+    let tags = build_terms(posts, true)
+    let categories = build_terms(posts, false)
+
+    let files: Vec<press.File> = []
+    let assets = read_custom_assets(assets_dir, mut files)?
+
+    let partials: Vec<press.Entry> = []
+    if std.sys.Fs.exists(partials_dir)? {
+        collect_partials(partials_dir, "", mut partials)?
+    }
+
+    let data = collect_data(data_dir)?
+
+    let static_files: Vec<StaticFile> = []
+    if std.sys.Fs.exists(static_dir)? {
+        collect_static(static_dir, "", mut static_files)?
+    }
+
+    let site = press.Site {
+        config: cfg.to_press()
+        posts
+        pages
+        tags
+        categories
+        assets
+        partials
+        data
+        year: today_civil.year
+        today: today_str
+    }
+
+    let rendered = if cfg.theme_file.is_empty() {
+        press.theme_named(cfg.theme).render(site)
+    } else {
+        let theme_path = std.path.join(dir, cfg.theme_file)
+        let theme_src = read_text(theme_path, cfg.theme_file)?
+        bloodpress.own.render(cfg.theme_file, theme_src, site)?
+    }
+
+    if !rendered.errors.is_empty() {
+        fail Problem { message: std.text.join(rendered.errors, "\n") }
+    }
+
+    let page_count: u64 = 0
+    for f in rendered.files {
+        if !safe_rel_path(f.path) {
+            fail Problem { message: "theme returned an invalid output path: \"${f.path}\"" }
+        }
+        if f.path.ends_with(".html") && f.path != "404.html" { page_count += 1 }
+        files.push(f.clone())
+    }
+    Built { out, files, static_files, pages: page_count }
+}
+
+/// Writes a built site to disk.
+pub fn write(b: Built) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let made: Set<str> = Set.new()
+    for f in b.files {
+        let dir = folder(f.path)
+        if made.insert(dir.clone()) {
+            if dir.is_empty() {
+                std.sys.Fs.make_dir_all(b.out)?
+            } else {
+                std.sys.Fs.make_dir_all("${b.out}/$dir")?
+            }
+        }
+        std.sys.write_text("${b.out}/${f.path}", f.text)?
+    }
+    for sf in b.static_files {
+        let dir = folder(sf.path)
+        if made.insert(dir.clone()) {
+            if dir.is_empty() {
+                std.sys.Fs.make_dir_all(b.out)?
+            } else {
+                std.sys.Fs.make_dir_all("${b.out}/$dir")?
+            }
+        }
+        let _ = std.sys.Fs.copy_file(sf.from, "${b.out}/${sf.path}")?
+    }
+}

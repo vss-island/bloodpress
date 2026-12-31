@@ -1,0 +1,60 @@
+name: Bloodpress
+description: Builds a static blog from a repository that has a bloodpress.toml
+inputs:
+  directory:
+    description: The folder with bloodpress.toml
+    default: .
+  out:
+    description: Optional output folder (overrides bloodpress.toml)
+    default: ""
+outputs:
+  path:
+    description: The folder with the built site
+    value: ${{ steps.build.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - id: source
+      shell: bash
+      env:
+        SOURCE: ${{ github.action_path }}
+        DIRECTORY: ${{ inputs.directory }}
+      run: |
+        # A custom Blood theme needs the compiler even when the bloodpress binary is cached.
+        if grep -Eq '^[[:space:]]*theme[[:space:]]*=.*\.blood' "$DIRECTORY/bloodpress.toml"; then echo "theme=own" >> "$GITHUB_OUTPUT"; fi
+        cd "$SOURCE"
+        echo "key=$(cat ./*.blood press/*.blood package.lock | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+        echo "version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' package.blood)" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.bloodpress/bin
+        key: bloodpress-${{ runner.os }}-${{ runner.arch }}-${{ steps.source.outputs.key }}
+    - if: steps.cache.outputs.cache-hit != 'true' || steps.source.outputs.theme == 'own'
+      shell: bash
+      env:
+        VERSION: ${{ steps.source.outputs.version }}
+      run: |
+        curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$VERSION/tools/install/install.sh" -o "$RUNNER_TEMP/install-blood.sh"
+        sh "$RUNNER_TEMP/install-blood.sh" --version "$VERSION"
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        SOURCE: ${{ github.action_path }}
+      run: |
+        mkdir -p ~/.bloodpress/bin
+        cd "$SOURCE"
+        "$HOME/.blood/bin/blood" build -o "$HOME/.bloodpress/bin/bloodpress"
+    - id: build
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        OUT: ${{ inputs.out }}
+      run: |
+        if [ -n "$OUT" ]; then
+          out=$(~/.bloodpress/bin/bloodpress build "$DIRECTORY" --out "$OUT")
+        else
+          out=$(~/.bloodpress/bin/bloodpress build "$DIRECTORY")
+        fi
+        echo "$out"
+        echo "path=${out#Wrote * pages to }" >> "$GITHUB_OUTPUT"

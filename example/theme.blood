@@ -1,0 +1,8 @@
+namespace theme
+
+pub fn render(site: press.Site) -> press.Output {
+    press.lagoon()
+        .colors("#0b6e8a", "#ffe3a0")
+        .css(".bp-hero { border-left: 4px solid var(--accent); }")
+        .render(site)
+}

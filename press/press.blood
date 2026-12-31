@@ -1,0 +1,523 @@
+/// Pure Blood SDK exposed to Bloodpress themes (`theme.blood`).
+///
+/// This module depends only on `std` and declares no capabilities, so it can be
+/// compiled alongside untrusted or capability-less user theme files.
+namespace press
+
+/// A key/value string pair used in JSON-serializable theme data.
+@derive(std.Json, Eq)
+pub struct Entry {
+    pub key: str
+    pub value: str
+}
+
+/// A plain calendar date (`year`, `month` 1-12, `day` 1-31).
+@derive(std.Json, Copy, Eq)
+pub struct Date {
+    pub year: i32
+    pub month: u64
+    pub day: u64
+}
+
+/// A navigation menu item.
+@derive(std.Json)
+pub struct MenuItem {
+    pub label: str
+    pub url: str
+    pub icon: str
+}
+
+/// A social profile link shown in the greeting card.
+@derive(std.Json)
+pub struct Social {
+    pub name: str
+    pub url: str
+}
+
+/// Greeting text shown at the top of the default home page.
+@derive(std.Json)
+pub struct Greeting {
+    pub title: str
+    pub body: str
+}
+
+/// Site configuration passed to themes.
+@derive(std.Json)
+pub struct Config {
+    pub title: str
+    pub logo_title: str
+    pub description: str
+    pub author: str
+    pub address: str
+    pub language: str
+    pub posts_per_home: u64
+    pub menu: Vec<MenuItem>
+    pub greeting: Greeting
+    pub socials: Vec<Social>
+    pub params: Vec<Entry>
+}
+
+/// An unrecognized line shortcode preserved in page HTML as `<!--bp-shortcode-{index}-->`.
+@derive(std.Json)
+pub struct Shortcode {
+    pub index: u64
+    pub raw: str
+    pub name: str
+    pub args: str
+    pub file: str
+}
+
+/// A parsed blog post or standalone page.
+@derive(std.Json)
+pub struct Page {
+    pub title: str
+    pub description: str
+    pub summary: str
+    pub intro: str
+    pub path: str
+    pub date: Option<Date>
+    pub cover: str
+    pub layout: str
+    pub is_post: bool
+    pub hide_meta: bool
+    pub hide_share: bool
+    pub tags: Vec<str>
+    pub categories: Vec<str>
+    pub extra: Vec<Entry>
+    pub body: str
+    pub minutes: u64
+    pub word_count: u64
+    pub shortcodes: Vec<Shortcode>
+    pub source_file: str
+}
+
+/// A tag or category with indices into `Site.posts`.
+@derive(std.Json)
+pub struct Term {
+    pub name: str
+    pub slug: str
+    pub posts: Vec<u64>
+}
+
+/// Hashed custom CSS/JS assets generated from the user's `assets/` folder.
+@derive(std.Json)
+pub struct Assets {
+    pub stylesheet: str
+    pub scripts: Vec<Entry>
+}
+
+/// Complete site input passed to a theme's `render(site: press.Site) -> press.Output`.
+@derive(std.Json)
+pub struct Site {
+    pub config: Config
+    pub posts: Vec<Page>
+    pub pages: Vec<Page>
+    pub tags: Vec<Term>
+    pub categories: Vec<Term>
+    pub assets: Assets
+    pub partials: Vec<Entry>
+    pub data: Vec<Entry>
+    pub year: i32
+    pub today: str
+}
+
+/// A single generated file relative to the output directory.
+@derive(std.Json)
+pub struct File {
+    pub path: str
+    pub text: str
+}
+
+/// Everything returned by a theme's `render` function.
+@derive(std.Json)
+pub struct Output {
+    pub files: Vec<File>
+    pub errors: Vec<str>
+}
+
+/// Looks up a `[params]` value by key, or returns `""`.
+pub fn Site.param(s: Site, key: str) -> str {
+    for e in s.config.params {
+        if e.key == key { return e.value.clone() }
+    }
+    ""
+}
+
+/// Looks up a file loaded from `partials/` by relative path (e.g. `"ship.svg"` or `"islands/ohara.svg"`).
+pub fn Site.partial(s: Site, key: str) -> Option<str> {
+    for e in s.partials {
+        if e.key == key { return .Some(e.value.clone()) }
+    }
+    .None
+}
+
+/// Returns all partials whose path begins with `prefix`, with `prefix` stripped from each key.
+pub fn Site.partials_in(s: Site, prefix: str) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for e in s.partials {
+        if e.key.starts_with(prefix) {
+            let rel: str = e.key[prefix.len()..e.key.len()].clone()
+            out.push(Entry { key: rel, value: e.value.clone() })
+        }
+    }
+    out
+}
+
+/// Looks up a hashed JS asset address by basename without `.js` (e.g. `"sea"` or `"island-map"`).
+pub fn Site.script(s: Site, name: str) -> str {
+    for e in s.assets.scripts {
+        if e.key == name { return e.value.clone() }
+    }
+    ""
+}
+
+/// Looks up a raw JSON string loaded from `data/` by basename without extension (e.g. `"projects"`).
+pub fn Site.data_raw(s: Site, name: str) -> Option<str> {
+    for e in s.data {
+        if e.key == name { return .Some(e.value.clone()) }
+    }
+    .None
+}
+
+/// Parses a `data/` entry as a generic `std.json.Value`.
+pub fn Site.data_json(s: Site, name: str) -> Option<std.json.Value> {
+    let .Some(raw) = s.data_raw(name) else { return .None }
+    (try std.json.Value.parse(raw)).ok()
+}
+
+/// Joins `site.config.address` with a site-relative path cleanly.
+pub fn Site.url(s: Site, path: str) -> str {
+    let base = s.config.address.clone()
+    while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
+    if path.is_empty() { return base }
+    if base.is_empty() { return path.clone() }
+    if path.starts_with("/") { "$base$path" } else { "$base/$path" }
+}
+
+/// Looks up an extra front-matter value on a page (such as `"art"`, `"scene"`, or custom `fields`).
+pub fn Page.extra_str(p: Page, key: str) -> str {
+    for e in p.extra {
+        if e.key == key { return e.value.clone() }
+    }
+    ""
+}
+
+/// Creates an empty `Output`.
+pub fn Output.new() -> Output { Output { files: [], errors: [] } }
+
+/// Creates an `Output` containing a single error message.
+pub fn Output.err(message: str) -> Output { Output { files: [], errors: [message.clone()] } }
+
+/// Appends a file to `Output` at a relative path (e.g. `"index.xml"` or `"404.html"`).
+pub fn Output.add(mut o: Output, path: str, text: str) {
+    o.files.push(File { path: path.clone(), text: text.clone() })
+}
+
+/// Appends an HTML page at a route path (`"/"` -> `"index.html"`, `"/about/"` -> `"about/index.html"`).
+pub fn Output.add_page(mut o: Output, route: str, html_text: str) {
+    let clean = route.clone()
+    while clean.starts_with("/") { clean = clean[1..clean.len()].clone() }
+    if !clean.is_empty() && !clean.ends_with("/") { clean.push("/") }
+    o.files.push(File { path: "${clean}index.html", text: html_text.clone() })
+}
+
+/// Appends an error message to `Output`, which stops the build.
+pub fn Output.fail_with(mut o: Output, message: str) {
+    o.errors.push(message.clone())
+}
+
+/// Escapes HTML text (`&`, `<`, `>`).
+pub fn escape_html(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+/// Escapes text for use inside HTML attributes (`&`, `<`, `>`, `"`).
+pub fn escape_attr(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+/// Encodes `s` as a JSON string literal safe inside `<script>` tags.
+pub fn json_text(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, s)
+    (try out.to_str()).unwrap_or("\"\"").replace("<", "\\u003c")
+}
+
+/// Percent-encodes a URL component.
+pub fn url_encode(s: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, s)
+    out
+}
+
+/// Converts a label into an address segment: `"Go fast"` -> `"go-fast"`.
+pub fn slugify(name: str) -> str {
+    std.text.ascii_lower_str(name.trim()).replace(" ", "-")
+}
+
+/// Replaces each `{{key}}` in `template` in a single pass so substituted text is never re-scanned.
+pub fn fill(template: str, values: [(str, str)]) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < template.len() {
+        let open = template.find_from("{{", at) ?? template.len()
+        out.push(template[at..open])
+        if open == template.len() { break }
+        let close = template.find_from("}}", open + 2) ?? template.len()
+        if close == template.len() {
+            out.push(template[open..template.len()])
+            break
+        }
+        let key = template[open + 2..close].clone()
+        for (k, v) in values {
+            if k == key { out.push(v) }
+        }
+        at = close + 2
+    }
+    out
+}
+
+priv fn pad2(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn pad4(y: i32) -> str {
+    let n = y.to_u64()
+    if n < 10 { "000$n" } else if n < 100 { "00$n" } else if n < 1000 { "0$n" } else { "$n" }
+}
+
+/// Formats a `Date` as ISO 8601 `YYYY-MM-DD`.
+pub fn iso_date(d: Date) -> str { "${pad4(d.year)}-${pad2(d.month)}-${pad2(d.day)}" }
+
+priv const MONTHS_LONG: [str; 12] = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December"
+]
+
+priv const MONTHS_SHORT: [str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+]
+
+priv const WEEKDAYS_SHORT: [str; 7] = [
+    "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"
+]
+
+/// Howard Hinnant's civil-to-days algorithm (days since 1970-01-01).
+pub fn days_from_date(d: Date) -> i64 {
+    let y = d.year.to_i64() - (if d.month <= 2 { 1i64 } else { 0i64 })
+    let era = if y >= 0 { y / 400 } else { (y - 399) / 400 }
+    let yoe = y - era * 400
+    let m = d.month.to_i64()
+    let mp = if m > 2 { m - 3 } else { m + 9 }
+    let doy = (153 * mp + 2) / 5 + d.day.to_i64() - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+/// Formats a `Date` as `"October 18, 2026"`.
+pub fn long_date(d: Date) -> str {
+    let idx = if d.month >= 1 && d.month <= 12 { d.month - 1 } else { 0 }
+    "${MONTHS_LONG[idx]} ${d.day}, ${d.year}"
+}
+
+/// Formats a `Date` as RFC 822 (`"Sun, 18 Oct 2026 00:00:00 +0000"`).
+pub fn rfc822_date(d: Date) -> str {
+    let days = days_from_date(d)
+    let wd_i = ((days % 7) + 7) % 7
+    let wd = WEEKDAYS_SHORT[wd_i.to_u64()]
+    let m_idx = if d.month >= 1 && d.month <= 12 { d.month - 1 } else { 0 }
+    "$wd, ${pad2(d.day)} ${MONTHS_SHORT[m_idx]} ${pad4(d.year)} 00:00:00 +0000"
+}
+
+priv fn opens_quote(before: u8) -> bool {
+    before == ' ' || before == '\n' || before == '(' || before == '[' || before == '-'
+}
+
+/// Turns straight quotes, `--` and `...` in HTML text into typographic ones, leaving tags and code alone.
+pub fn smart_quotes(source: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(source.len() + 64)
+    let in_tag = false
+    let code: u64 = 0
+    let before: u8 = '\n'
+    let i: u64 = 0
+    while i < source.len() {
+        let c = source.byte(i)
+        if in_tag || code > 0 && c != '<' {
+            if c == '>' { in_tag = false }
+            out.push_byte(c)
+            i += 1
+            continue
+        }
+        if c == '<' {
+            in_tag = true
+            if std.text.matches_at(source, i, "<code") || std.text.matches_at(source, i, "<pre") { code += 1 }
+            if code > 0 && (std.text.matches_at(source, i, "</code") || std.text.matches_at(source, i, "</pre")) { code -= 1 }
+            out.push_byte(c)
+            i += 1
+            continue
+        }
+        let quote: u64 = if c == '"' || c == '\'' { 1 } else if std.text.matches_at(source, i, "&quot;") { 6 } else if std.text.matches_at(source, i, "&#39;") { 5 } else { 0 }
+        if quote > 0 {
+            let double = c == '"' || quote == 6
+            let opens = opens_quote(before)
+            out.push_str(if double { if opens { "“" } else { "”" } } else { if opens { "‘" } else { "’" } })
+            before = 'x'
+            i += quote
+        } else if std.text.matches_at(source, i, "...") {
+            out.push_str("…")
+            before = '.'
+            i += 3
+        } else if std.text.matches_at(source, i, "--") {
+            out.push_str("–")
+            before = '-'
+            i += 2
+        } else {
+            out.push_byte(c)
+            before = c
+            i += 1
+        }
+    }
+    (try out.to_str()).unwrap_or_else { move _ => source.clone() }
+}
+
+/// Strips a leading `{{/* ... */}}` comment and replaces `{{ partial "ship.svg" . }}` in an SVG.
+pub fn clean_svg(file: str, source: str, ship: str) -> Result<str, str> {
+    let out = source.clone()
+    if out.starts_with("{{") {
+        let end = out.find("}}") ?? 0
+        out = out[end + 2..out.len()].trim()
+    }
+    out = out.replace("{{ partial \"ship.svg\" . }}", ship)
+    if out.contains("{{") {
+        return .Err("$file: it has a `{{ }}` this builder doesn't know")
+    }
+    .Ok(out)
+}
+
+/// Looks up a member in a `std.json.Value.Object`.
+pub fn json_get(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    match v {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if keys[i] == key { return .Some(values[i].clone()) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+/// Reads a string field from a JSON object, returning `""` if missing or not a string.
+pub fn json_str(v: std.json.Value, key: str) -> str {
+    let .Some(item) = json_get(v, key) else { return "" }
+    match item {
+        .Str { value } => value,
+        _ => "",
+    }
+}
+
+/// Reads a list of strings from a JSON object field (or a single string as a 1-element list).
+pub fn json_list(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(item) = json_get(v, key) else { return out }
+    match item {
+        .List { items } => {
+            for i in 0..items.len() {
+                if items[i] is .Str { value } { out.push(value.clone()) }
+            }
+        },
+        .Str { value } => { if !value.is_empty() { out.push(value) } },
+        _ => (),
+    }
+    out
+}
+
+/// Reads a list of JSON values from a JSON object field.
+pub fn json_items(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let .Some(item) = json_get(v, key) else { return out }
+    match item {
+        .List { items } => {
+            for i in 0..items.len() { out.push(items[i].clone()) }
+        },
+        _ => (),
+    }
+    out
+}
+
+/// Inline SVG icon for common social platforms.
+pub fn social_icon(name: str) -> str {
+    match std.text.ascii_lower_str(name) {
+        "twitter" | "x" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M23 3a10.9 10.9 0 0 1-3.14 1.53 4.48 4.48 0 0 0-7.86 3v1A10.66 10.66 0 0 1 3 4s-4 9 5 13a11.64 11.64 0 0 1-7 2c9 5 20 0 20-11.5a4.5 4.5 0 0 0-.08-.83A7.72 7.72 0 0 0 23 3z\"/></svg>",
+        "github" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22\"/></svg>",
+        "medium" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M13.54 12a6.8 6.8 0 0 1-6.77 6.82A6.8 6.8 0 0 1 0 12a6.8 6.8 0 0 1 6.77-6.82A6.8 6.8 0 0 1 13.54 12zm7.42 0c0 3.54-1.51 6.42-3.38 6.42-1.87 0-3.39-2.88-3.39-6.42s1.52-6.42 3.39-6.42 3.38 2.88 3.38 6.42M24 12c0 3.17-.53 5.75-1.19 5.75-.66 0-1.19-2.58-1.19-5.75s.53-5.75 1.19-5.75C23.47 6.25 24 8.83 24 12z\"/></svg>",
+        "linkedin" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6z\"/><rect x=\"2\" y=\"9\" width=\"4\" height=\"12\"/><circle cx=\"4\" cy=\"4\" r=\"2\"/></svg>",
+        "email" | "mail" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z\"/><polyline points=\"22,6 12,13 2,6\"/></svg>",
+        "rss" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 11a9 9 0 0 1 9 9\"/><path d=\"M4 4a16 16 0 0 1 16 16\"/><circle cx=\"5\" cy=\"19\" r=\"1\"/></svg>",
+        "bluesky" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M12 10.8c-1.1-2.1-4.1-6-6.9-8C2.4.9 1.4 1.3.7 1.6 0 1.9 0 3.1 0 3.8c0 .7.4 5.7.6 6.5.8 2.8 3.6 3.7 6.2 3.4-4.5.7-8.4 2.4-3.3 8.5 5.4 5.6 7.5-1.2 8.5-4.6 1 3.4 2.2 10 8.4 4.6 5-5.6 1.2-7.8-3.3-8.5 2.6.3 5.4-.6 6.2-3.4.2-.8.6-5.8.6-6.5 0-.7 0-1.9-.7-2.2-.7-.3-1.7-.7-4.4 1.2-2.8 2-5.8 5.9-6.8 8z\"/></svg>",
+        "mastodon" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21.5 14.3c-.3 1.5-2.6 3.1-5.3 3.4-1.4.2-2.8.3-4.2.2-2.4-.1-4.2-.6-4.2-.6 0 .2 0 .5.1.7.3 2.3 2.3 2.4 4.1 2.5 1.9.1 3.6-.5 3.6-.5l.1 1.7s-1.3.7-3.7.8c-1.3.1-2.9 0-4.8-.5-4.1-1.1-4.8-5.4-4.9-9.8v-3.8c0-4.4 2.9-5.7 2.9-5.7C7.6 1.8 10.1 1.5 12 1.5s4.4.3 5.8 1c0 0 2.9 1.3 2.9 5.7 0 0 .1 3.3-.4 6.1z\"/><path d=\"M16.5 12.5V8.6c0-1.2-1-2.1-2.2-2.1s-2.3.9-2.3 2.1v2.2m0-2.2c0-1.2-1-2.1-2.3-2.1S7.5 7.4 7.5 8.6v3.9\"/></svg>",
+        _ => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71\"/><path d=\"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71\"/></svg>",
+    }
+}
+
+/// Renders share buttons for a post.
+pub fn share_buttons(title: str, permalink: str, list_class: str = "bp-share") -> str {
+    let safe_title = escape_attr(title)
+    let title_url = url_encode(title)
+    let link_url = url_encode(permalink)
+    """
+    <ul class="$list_class">
+      <li><a target="_blank" rel="noopener noreferrer" aria-label="share $safe_title on x" href="https://x.com/intent/tweet/?text=$title_url&amp;url=$link_url&amp;hashtags="><svg viewBox="0 0 512 512" fill="currentColor" aria-hidden="true"><path d="M512 62.554 L 512 449.446 C 512 483.97 483.97 512 449.446 512 L 62.554 512 C 28.03 512 0 483.97 0 449.446 L 0 62.554 C 0 28.03 28.029 0 62.554 0 L 449.446 0 C 483.971 0 512 28.03 512 62.554 Z M 269.951 190.75 L 182.567 75.216 L 56 75.216 L 207.216 272.95 L 63.9 436.783 L 125.266 436.783 L 235.9 310.383 L 332.567 436.783 L 456 436.783 L 298.367 228.367 L 432.367 75.216 L 371.033 75.216 Z M 127.633 110 L 164.101 110 L 383.481 400.065 L 349.5 400.065 Z"/></svg></a></li>
+      <li><a target="_blank" rel="noopener noreferrer" aria-label="share $safe_title on linkedin" href="https://www.linkedin.com/shareArticle?mini=true&amp;url=$link_url&amp;title=$title_url&amp;summary=$title_url&amp;source=$link_url"><svg viewBox="0 0 512 512" fill="currentColor" aria-hidden="true"><path d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-288.985,423.278l0,-225.717l-75.04,0l0,225.717l75.04,0Zm270.539,0l0,-129.439c0,-69.333 -37.018,-101.586 -86.381,-101.586c-39.804,0 -57.634,21.891 -67.617,37.266l0,-31.958l-75.021,0c0.995,21.181 0,225.717 0,225.717l75.02,0l0,-126.056c0,-6.748 0.486,-13.492 2.474,-18.315c5.414,-13.475 17.767,-27.434 38.494,-27.434c27.135,0 38.007,20.707 38.007,51.037l0,120.768l75.024,0Zm-307.552,-334.556c-25.674,0 -42.448,16.879 -42.448,39.002c0,21.658 16.264,39.002 41.455,39.002l0.484,0c26.165,0 42.452,-17.344 42.452,-39.002c-0.485,-22.092 -16.241,-38.954 -41.943,-39.002Z"/></svg></a></li>
+      <li><a target="_blank" rel="noopener noreferrer" aria-label="share $safe_title on reddit" href="https://reddit.com/submit?url=$link_url&amp;title=$title_url"><svg viewBox="0 0 512 512" fill="currentColor" aria-hidden="true"><path d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-3.446,265.638c0,-22.964 -18.616,-41.58 -41.58,-41.58c-11.211,0 -21.361,4.457 -28.841,11.666c-28.424,-20.508 -67.586,-33.757 -111.204,-35.278l18.941,-89.121l61.884,13.157c0.756,15.734 13.642,28.29 29.56,28.29c16.407,0 29.706,-13.299 29.706,-29.701c0,-16.403 -13.299,-29.702 -29.706,-29.702c-11.666,0 -21.657,6.792 -26.515,16.578l-69.105,-14.69c-1.922,-0.418 -3.939,-0.042 -5.585,1.036c-1.658,1.073 -2.811,2.761 -3.224,4.686l-21.152,99.438c-44.258,1.228 -84.046,14.494 -112.837,35.232c-7.468,-7.164 -17.589,-11.591 -28.757,-11.591c-22.965,0 -41.585,18.616 -41.585,41.58c0,16.896 10.095,31.41 24.568,37.918c-0.639,4.135 -0.99,8.328 -0.99,12.576c0,63.977 74.469,115.836 166.33,115.836c91.861,0 166.334,-51.859 166.334,-115.836c0,-4.218 -0.347,-8.387 -0.977,-12.493c14.564,-6.47 24.735,-21.034 24.735,-38.001Zm-119.474,108.193c-20.27,20.241 -59.115,21.816 -70.534,21.816c-11.428,0 -50.277,-1.575 -70.522,-21.82c-3.007,-3.008 -3.007,-7.882 0,-10.889c3.003,-2.999 7.882,-3.003 10.885,0c12.777,12.781 40.11,17.317 59.637,17.317c19.522,0 46.86,-4.536 59.657,-17.321c3.016,-2.999 7.886,-2.995 10.885,0.008c3.008,3.011 3.003,7.882 -0.008,10.889Zm-5.23,-48.781c-16.373,0 -29.701,-13.324 -29.701,-29.698c0,-16.381 13.328,-29.714 29.701,-29.714c16.378,0 29.706,13.333 29.706,29.714c0,16.374 -13.328,29.698 -29.706,29.698Zm-160.386,-29.702c0,-16.381 13.328,-29.71 29.714,-29.71c16.369,0 29.689,13.329 29.689,29.71c0,16.373 -13.32,29.693 -29.689,29.693c-16.386,0 -29.714,-13.32 -29.714,-29.693Z"/></svg></a></li>
+      <li><a target="_blank" rel="noopener noreferrer" aria-label="share $safe_title on facebook" href="https://facebook.com/sharer/sharer.php?u=$link_url"><svg viewBox="0 0 512 512" fill="currentColor" aria-hidden="true"><path d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-106.468,0l0,-192.915l66.6,0l12.672,-82.621l-79.272,0l0,-53.617c0,-22.603 11.073,-44.636 46.58,-44.636l36.042,0l0,-70.34c0,0 -32.71,-5.582 -63.982,-5.582c-65.288,0 -107.96,39.569 -107.96,111.204l0,62.971l-72.573,0l0,82.621l72.573,0l0,192.915l-191.104,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Z"/></svg></a></li>
+      <li><a target="_blank" rel="noopener noreferrer" aria-label="share $safe_title on whatsapp" href="https://api.whatsapp.com/send?text=$title_url%20-%20$link_url"><svg viewBox="0 0 512 512" fill="currentColor" aria-hidden="true"><path d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-58.673,127.703c-33.842,-33.881 -78.847,-52.548 -126.798,-52.568c-98.799,0 -179.21,80.405 -179.249,179.234c-0.013,31.593 8.241,62.428 23.927,89.612l-25.429,92.884l95.021,-24.925c26.181,14.28 55.659,21.807 85.658,21.816l0.074,0c98.789,0 179.206,-80.413 179.247,-179.243c0.018,-47.895 -18.61,-92.93 -52.451,-126.81Zm-126.797,275.782l-0.06,0c-26.734,-0.01 -52.954,-7.193 -75.828,-20.767l-5.441,-3.229l-56.386,14.792l15.05,-54.977l-3.542,-5.637c-14.913,-23.72 -22.791,-51.136 -22.779,-79.287c0.033,-82.142 66.867,-148.971 149.046,-148.971c39.793,0.014 77.199,15.531 105.329,43.692c28.128,28.16 43.609,65.592 43.594,105.4c-0.034,82.149 -66.866,148.983 -148.983,148.984Zm81.721,-111.581c-4.479,-2.242 -26.499,-13.075 -30.604,-14.571c-4.105,-1.495 -7.091,-2.241 -10.077,2.241c-2.986,4.483 -11.569,14.572 -14.182,17.562c-2.612,2.988 -5.225,3.364 -9.703,1.12c-4.479,-2.241 -18.91,-6.97 -36.017,-22.23c-13.314,-11.876 -22.304,-26.542 -24.916,-31.026c-2.612,-4.484 -0.279,-6.908 1.963,-9.14c2.016,-2.007 4.48,-5.232 6.719,-7.847c2.24,-2.615 2.986,-4.484 4.479,-7.472c1.493,-2.99 0.747,-5.604 -0.374,-7.846c-1.119,-2.241 -10.077,-24.288 -13.809,-33.256c-3.635,-8.733 -7.327,-7.55 -10.077,-7.688c-2.609,-0.13 -5.598,-0.158 -8.583,-0.158c-2.986,0 -7.839,1.121 -11.944,5.604c-4.105,4.484 -15.675,15.32 -15.675,37.364c0,22.046 16.048,43.342 18.287,46.332c2.24,2.99 31.582,48.227 76.511,67.627c10.685,4.615 19.028,7.371 25.533,9.434c10.728,3.41 20.492,2.929 28.209,1.775c8.605,-1.285 26.499,-10.833 30.231,-21.295c3.732,-10.464 3.732,-19.431 2.612,-21.298c-1.119,-1.869 -4.105,-2.99 -8.583,-5.232Z"/></svg></a></li>
+      <li><a target="_blank" rel="noopener noreferrer" aria-label="share $safe_title on telegram" href="https://telegram.me/share/url?text=$title_url&amp;url=$link_url"><svg viewBox="2 2 28 28" fill="currentColor" aria-hidden="true"><path d="M26.49,29.86H5.5a3.37,3.37,0,0,1-2.47-1,3.35,3.35,0,0,1-1-2.47V5.48A3.36,3.36,0,0,1,3,3,3.37,3.37,0,0,1,5.5,2h21A3.38,3.38,0,0,1,29,3a3.36,3.36,0,0,1,1,2.46V26.37a3.35,3.35,0,0,1-1,2.47A3.38,3.38,0,0,1,26.49,29.86Zm-5.38-6.71a.79.79,0,0,0,.85-.66L24.73,9.24a.55.55,0,0,0-.18-.46.62.62,0,0,0-.41-.17q-.08,0-16.53,6.11a.59.59,0,0,0-.41.59.57.57,0,0,0,.43.52l4,1.24,1.61,4.83a.62.62,0,0,0,.63.43.56.56,0,0,0,.4-.17L16.54,20l4.09,3A.9.9,0,0,0,21.11,23.15ZM13.8,20.71l-1.21-4q8.72-5.55,8.78-5.55c.15,0,.23,0,.23.16a.18.18,0,0,1,0,.06s-2.51,2.3-7.52,6.8Z"/></svg></a></li>
+      <li><a target="_blank" rel="noopener noreferrer" aria-label="share $safe_title on ycombinator" href="https://news.ycombinator.com/submitlink?t=$title_url&amp;u=$link_url"><svg viewBox="0 0 512 512" fill="currentColor" aria-hidden="true"><path d="M449.446 0C483.971 0 512 28.03 512 62.554L512 449.446C512 483.97 483.97 512 449.446 512L62.554 512C28.03 512 0 483.97 0 449.446L0 62.554C0 28.03 28.029 0 62.554 0L449.446 0ZM183.8767 87.9921H121.8427L230.6673 292.4508V424.0079H281.3328V292.4508L390.1575 87.9921H328.1233L256 238.2489z"/></svg></a></li>
+    </ul>
+    """
+}
+
+/// Renders an RSS 2.0 feed for `posts`.
+pub fn render_feed(site: Site, title: str, path: str, posts: Vec<Page>) -> str {
+    let items = ""
+    for post in posts {
+        let date = if post.date is .Some(d) { rfc822_date(d) } else { "" }
+        let link = escape_html(site.url(post.path))
+        let desc = escape_html(escape_html(post.description))
+        items.push("<item><title>${escape_html(post.title)}</title><link>$link</link><pubDate>$date</pubDate><guid>$link</guid><description>$desc</description></item>\n")
+    }
+    let name = escape_html(title)
+    let page_url = escape_html(site.url(path))
+    let self_url = escape_html(site.url("${path}index.xml"))
+    let lang = if site.config.language.is_empty() { "en-us" } else { site.config.language.clone() }
+    """
+    <?xml version="1.0" encoding="utf-8" standalone="yes"?>
+    <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>
+    <title>$name</title><link>$page_url</link><description>Recent content on $name</description><language>$lang</language>
+    <atom:link href="$self_url" rel="self" type="application/rss+xml"/>
+    $items</channel></rss>
+    """
+}
+
+/// Renders an XML sitemap from `(path, lastmod)` pairs.
+pub fn render_sitemap(site: Site, entries: Vec<(str, Option<Date>)>) -> str {
+    let urls = ""
+    for (path, lastmod) in entries {
+        let changed = if lastmod is .Some(d) { "<lastmod>${iso_date(d)}</lastmod>" } else { "" }
+        urls.push("<url><loc>${escape_html(site.url(path))}</loc>$changed</url>\n")
+    }
+    """
+    <?xml version="1.0" encoding="utf-8" standalone="yes"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    $urls</urlset>
+    """
+}
+
+/// Renders `robots.txt` pointing crawlers at `sitemap.xml`.
+pub fn render_robots(site: Site) -> str {
+    if site.config.address.is_empty() {
+        "User-agent: *\nDisallow:\n"
+    } else {
+        "User-agent: *\nDisallow:\nSitemap: ${site.url("/sitemap.xml")}\n"
+    }
+}

@@ -1,0 +1,148 @@
+/// Perceptual OKLab color palette generator for Bloodpress themes.
+///
+/// Adapts the approach from Kozuki: rotating the hue of a tuned base palette
+/// while preserving relative luminance keeps light and dark text readable for any accent.
+namespace press.shades
+
+priv const BASE_ACCENT: str = "#cf0a26"
+
+priv const BASE: [(str, str, str); 15] = [
+    ("bg", "#ffffff", "#120608"),
+    ("ink", "#220a0d", "#fcece9"),
+    ("soft", "#6c484d", "#cda3a7"),
+    ("line", "#ebd5d7", "#3d181e"),
+    ("panel", "#fff4f4", "#1d0a0d"),
+    ("link", "#b8001d", "#ff968e"),
+    ("accent", "#cf0a26", "#ff6b63"),
+    ("accent-soft", "#fde2e4", "#3d1218"),
+    ("code-bg", "#1f0d10", "#17090c"),
+    ("code-ink", "#f5e6e4", "#f5e6e4"),
+    ("code-keyword", "#ff9e96", "#ff9e96"),
+    ("code-string", "#c9f5ff", "#c9f5ff"),
+    ("code-comment", "#b69598", "#b69598"),
+    ("code-number", "#ffd2a6", "#ffd2a6"),
+    ("code-name", "#f2dc9b", "#f2dc9b"),
+]
+
+@derive(Copy)
+priv struct Lab {
+    priv l: f64
+    priv a: f64
+    priv b: f64
+}
+
+@derive(Copy)
+priv struct Rgb {
+    priv r: f64
+    priv g: f64
+    priv b: f64
+}
+
+/// Parses `#rrggbb` into RGB channels in `[0.0, 1.0]`.
+pub fn parts(hex: str) -> Option<[f64; 3]> {
+    if hex.len() != 7 || !hex.starts_with("#") { return .None }
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3u64 {
+        let .Some(high) = std.enc.hex_nibble(hex.byte(i * 2 + 1)) else { return .None }
+        let .Some(low) = std.enc.hex_nibble(hex.byte(i * 2 + 2)) else { return .None }
+        out[i] = (high.to_f64() * 16.0 + low.to_f64()) / 255.0
+    }
+    .Some(out)
+}
+
+/// Returns true if `hex` is a valid `#rrggbb` color string.
+pub fn valid_hex(hex: str) -> bool { parts(hex) is .Some(_) }
+
+priv fn linear(c: f64) -> f64 {
+    if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+priv fn coded(c: f64) -> f64 {
+    let x = std.f64.clamp(c, 0.0, 1.0)
+    if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055 }
+}
+
+priv fn to_hex(p: [f64; 3]) -> str {
+    let out: Vec<u8> = []
+    for x in p { out.push(std.f64.round(std.f64.clamp(x, 0.0, 1.0) * 255.0).to_u8()) }
+    "#${std.enc.hex_str(out)}"
+}
+
+priv fn luminance(c: Rgb) -> f64 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+priv fn rgb(text: str) -> Rgb {
+    let p = parts(text) ?? [0.0, 0.0, 0.0]
+    Rgb { r: linear(p[0]), g: linear(p[1]), b: linear(p[2]) }
+}
+
+priv fn lab(c: Rgb) -> Lab {
+    let l = std.f64.cbrt(0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b)
+    let m = std.f64.cbrt(0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b)
+    let s = std.f64.cbrt(0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b)
+    Lab {
+        l: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+        a: 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+        b: 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    }
+}
+
+priv fn unlab(c: Lab) -> Rgb {
+    let x = c.l + 0.3963377774 * c.a + 0.2158037573 * c.b
+    let y = c.l - 0.1055613458 * c.a - 0.0638541728 * c.b
+    let z = c.l - 0.0894841775 * c.a - 1.2914855480 * c.b
+    let (l, m, s) = (x * x * x, y * y * y, z * z * z)
+    Rgb {
+        r: 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+        g: -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+        b: -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    }
+}
+
+priv fn shows(c: Rgb) -> bool {
+    std.f64.min(c.r, std.f64.min(c.g, c.b)) >= -0.0001 && std.f64.max(c.r, std.f64.max(c.g, c.b)) <= 1.0001
+}
+
+priv fn fitted(c: Lab) -> Rgb {
+    if shows(unlab(c)) { return unlab(c) }
+    let (low, high) = (0.0f64, 1.0f64)
+    for _i in 0..20 {
+        let k = (low + high) / 2.0
+        if shows(unlab(Lab { l: c.l, a: c.a * k, b: c.b * k })) { low = k } else { high = k }
+    }
+    unlab(Lab { l: c.l, a: c.a * low, b: c.b * low })
+}
+
+priv fn shade(base: str, accent: str) -> str {
+    if accent == BASE_ACCENT { return base.clone() }
+    let (from, to, c) = (lab(rgb(BASE_ACCENT)), lab(rgb(accent)), lab(rgb(base)))
+    let (n, m) = (std.f64.hypot(from.a, from.b), std.f64.hypot(to.a, to.b))
+    let k = std.f64.min(1.0, std.f64.pow(m / 0.085, 1.8)) / std.f64.max(n * m, 0.000001)
+    let (cos, sin) = ((from.a * to.a + from.b * to.b) * k, (from.a * to.b - from.b * to.a) * k)
+    let (a, b) = (c.a * cos - c.b * sin, c.a * sin + c.b * cos)
+    let want = luminance(rgb(base))
+    let (low, high) = (0.0f64, 1.0f64)
+    for _i in 0..20 {
+        let l = (low + high) / 2.0
+        if luminance(fitted(Lab { l, a, b })) < want { low = l } else { high = l }
+    }
+    let done = fitted(Lab { l: high, a, b })
+    to_hex([coded(done.r), coded(done.g), coded(done.b)])
+}
+
+/// Emits `:root`, `:root[data-theme="dark"]`, and `:root[data-theme="auto"]` color tokens.
+pub fn css(accent: str, glow: str) -> str {
+    let light = ":root{--glow:$glow;--code-added:#8fd694;--code-removed:#ff9b93;"
+    let dark = ":root[data-theme=\"dark\"]{"
+    let auto = "@media(prefers-color-scheme:dark){:root[data-theme=\"auto\"]{"
+    for (name, day, night) in BASE {
+        let d = shade(day, accent)
+        let n = shade(night, accent)
+        light.push("--$name:$d;")
+        dark.push("--$name:$n;")
+        auto.push("--$name:$n;")
+    }
+    light.push("}\n")
+    dark.push("}\n")
+    auto.push("}}\n")
+    "$light$dark$auto"
+}

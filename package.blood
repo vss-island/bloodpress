@@ -1,0 +1,20 @@
+/// Bloodpress turns a folder of Markdown into a blog, with themes written in Blood.
+Package {
+    name: "bloodpress"
+    version: "0.1.0"
+    entry: "bloodpress.main"
+    toolchain: "0.0.28"
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "yaml", source: .Blood }
+        Dep { name: "toml", source: .Blood }
+        Dep { name: "html", source: .Blood }
+        Dep { name: "syntax", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

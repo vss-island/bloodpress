@@ -1,0 +1,117 @@
+namespace bloodpress
+
+priv fn post(head: str, body: str) -> ParsedPage fails { Problem } {
+    parse_page("content/posts/a.md", "---\n$head\n---\n$body", true, [], true)?
+}
+
+priv fn page(head: str) -> ParsedPage fails { Problem } {
+    parse_page("content/about me.md", "---\n$head\n---\n", false, [], true)?
+}
+
+priv fn problem(head: str, body: str) -> str {
+    try {
+        let _ = post(head, body)?
+        ""
+    } catch {
+        Problem { message } => message,
+    }
+}
+
+test "a page address comes from url, then slug, then filename" {
+    assert page("url: /about/")?.page.path == "/about/"
+    assert page("url: /about")?.page.path == "/about/"
+    assert page("slug: me")?.page.path == "/me/"
+    assert page("title: Me")?.page.path == "/about-me/"
+    assert post("title: A", "")?.page.path == "/posts/a/"
+}
+
+test "description falls back to summary" {
+    let both = post("summary: Short\ndescription: Long", "")?.page
+    assert both.summary == "Short" && both.description == "Long"
+    assert post("summary: Short", "")?.page.description == "Short"
+}
+
+test "switches, art, scene and custom fields are preserved" {
+    let p = parse_page("content/x.md", "---\nhidemeta: true\ndisableShare: true\nscene: building\nart: ship\nlayout: archives\nmood: bright\n---\n", false, ["mood"], true)?.page
+    assert p.hide_meta
+    assert p.hide_share
+    assert p.extra_str("scene") == "building"
+    assert p.extra_str("art") == "ship"
+    assert p.extra_str("mood") == "bright"
+    assert p.layout == "archives"
+}
+
+test "tags and categories handle lists, single values and empty" {
+    assert post("tags: [Go, Rust]", "")?.page.tags.len() == 2
+    assert post("tags: Go", "")?.page.tags.len() == 1
+    assert post("title: A", "")?.page.tags.is_empty()
+    assert post("categories: [Tech]", "")?.page.categories.len() == 1
+}
+
+test "reading time rounds up at 213 words a minute" {
+    assert post("title: A", "")?.page.minutes == 0
+    assert post("title: A", "word ".repeat(213))?.page.minutes == 1
+    assert post("title: A", "word ".repeat(214))?.page.minutes == 2
+}
+
+test "dates validate leap years and reject invalid dates" {
+    assert post("date: 2028-02-29", "")?.page.date == .Some(press.Date { year: 2028, month: 2, day: 29 })
+    assert post("title: A", "")?.page.date is .None
+    for d in ["yesterday", "2026-13-01", "2026-00-10", "2026-10-32", "2026-10", "2026-02-31", "2027-02-29"] {
+        assert problem("date: \"$d\"", "").contains("2026-12-31")
+    }
+}
+
+test "figures, videos and audio expand while custom shortcodes are captured" {
+    let p = post("title: A", "Before\n\n{{< figure src=\"/a.gif\" alt=\"A & B\" caption=\"It's *here* \\\"wow\\\"\" >}}\n\n{{< video src=\"/v.mp4\" >}}\n\n{{< audio src=\"/s.mp3\" >}}\n\n{{< projects \"agents\" >}}\n")?.page
+    assert p.body.contains("<img loading=\"lazy\" src=\"/a.gif\" alt=\"A &amp; B\">")
+    assert p.body.contains("It’s <em>here</em> “wow”")
+    assert p.body.contains("<video controls preload=\"metadata\" src=\"/v.mp4\"></video>")
+    assert p.body.contains("<audio controls preload=\"metadata\" src=\"/s.mp3\"></audio>")
+    assert p.body.contains("<!--bp-shortcode-0-->")
+    assert p.shortcodes.len() == 1
+    assert p.shortcodes[0].name == "projects"
+    assert p.shortcodes[0].args == "\"agents\""
+}
+
+test "cover renders above text and rejects missing image or unknown keys" {
+    let p = post("title: A\ncover:\n  image: /images/a.gif\n  alt: A \"wow\"\n  caption: It's _here_", "Hi")?.page
+    assert p.cover.starts_with("<figure class=\"cover\"><img src=\"/images/a.gif\" alt=\"A &quot;wow&quot;\">")
+    assert p.cover.contains("<figcaption><p>It’s <em>here</em></p>")
+    assert problem("title: A\ncover:\n  img: /a.gif", "").contains("has `img`")
+    assert problem("title: A\ncover:\n  alt: A", "").contains("no image")
+    assert problem("title: A\ncovr: /a.gif", "").contains("has `covr`")
+}
+
+test "media extraction finds img, source, video and audio" {
+    let p = post("title: A", "![x](/1.png)\n\n{{< figure src=\"/2.gif\" >}}\n{{< audio src=\"/3.mp3\" >}}\n\n<video><source src=\"/4.mp4\"></video>\n\n`<img src=\"/no.png\">`\n\n<img alt=\"x\">\n")?.page
+    let found = media(p.body)
+    for src in ["/1.png", "/2.gif", "/3.mp3", "/4.mp4", ""] {
+        assert found.any { f => f == src }
+    }
+    assert found.len() == 5
+}
+
+test "yaml_to_json preserves objects, arrays, quotes, booleans and numbers" {
+    let raw = "agents:\n  - name: Synapse\n    count: 3\n    live: true\n    finds:\n      - 'It''s live'\n      - \"Two\"\n"
+    let json = yaml_to_json("projects.yaml", raw)?
+    let v = (try std.json.Value.parse(json)).ok()
+    assert v is .Some(_)
+    let agents = press.json_items(v ?? std.json.Value.Null, "agents")
+    assert agents.len() == 1
+    assert press.json_str(agents[0], "name") == "Synapse"
+    assert press.json_list(agents[0], "finds").len() == 2
+}
+
+test "toml_to_json converts tables and arrays" {
+    let json = toml_to_json("info.toml", "name = \"Vss\"\ntags = [\"a\", \"b\"]\n")?
+    let v = std.json.Value.parse(json)?
+    assert press.json_str(v, "name") == "Vss"
+    assert press.json_list(v, "tags").len() == 2
+}
+
+test "syntax highlighting colours typed code blocks" {
+    let p = post("title: A", "```rust\nlet a = \"<b>\";\n```\n")?.page
+    assert p.body.contains("<span class=\"code-keyword\">let</span>")
+    assert p.body.contains("<span class=\"code-string\">&quot;&lt;b&gt;&quot;</span>")
+}

@@ -1,0 +1,276 @@
+/// `bloodpress.toml`: configuration for a Bloodpress blog.
+namespace bloodpress
+
+/// Something in the blog or its settings that needs to be fixed.
+@derive(std.Show)
+pub struct Problem {
+    pub message: str
+}
+
+/// Parsed `bloodpress.toml` configuration.
+pub struct Config {
+    pub title: str
+    pub logo_title: str
+    pub description: str
+    pub author: str
+    pub address: str
+    pub language: str
+    pub source: str
+    pub posts: str
+    pub out: str
+    pub static_dir: str
+    pub assets_dir: str
+    pub partials_dir: str
+    pub data_dir: str
+    pub theme: str
+    pub theme_file: str
+    pub posts_per_home: u64
+    pub strict_media: bool
+    pub strict_front_matter: bool
+    pub fields: Vec<str>
+    pub menu: Vec<press.MenuItem>
+    pub greeting: press.Greeting
+    pub socials: Vec<press.Social>
+    pub params: Vec<press.Entry>
+}
+
+priv fn validate_choice(value: str) -> str fails { Problem } {
+    let names: Vec<str> = []
+    for k in press.THEMES {
+        if k == value { return value.clone() }
+        names.push("\"$k\"")
+    }
+    fail Problem { message: "bloodpress.toml: there is no theme \"$value\". Choose one of ${std.text.join(names, ", ")}, or name a file such as \"theme.blood\"" }
+}
+
+priv fn validate_address(address: str) -> str fails { Problem } {
+    if address.is_empty() { return "" }
+    let host = address.replace("https://", "").replace("http://", "")
+    if host.len() == address.len() || !address.starts_with("http") || host.starts_with("/") || host.contains("//") || address.contains(" ") || address.contains("?") || address.contains("#") {
+        fail Problem { message: "bloodpress.toml: address has to be the full site URL, such as \"https://example.com\"" }
+    }
+    let clean = address.clone()
+    while clean.ends_with("/") { clean = clean[0..clean.len() - 1].clone() }
+    clean
+}
+
+priv fn str_array(doc: toml.Value, key: str, label: str) -> Vec<str> fails { Problem } {
+    let out: Vec<str> = []
+    let .Some(items) = doc.get_array(key) else {
+        if doc.get(key) is .Some(_) {
+            fail Problem { message: "bloodpress.toml: $label has to be a list of strings in quotes" }
+        }
+        return out
+    }
+    for item in items {
+        let .Str { v } = item else {
+            fail Problem { message: "bloodpress.toml: every item in $label has to be a text in quotes" }
+        }
+        out.push(v.clone())
+    }
+    out
+}
+
+pub fn Config.parse(text: str) -> Config fails { Problem } {
+    let doc = try { toml.parse(text)? } catch {
+        toml.Error { line, msg, .. } => fail Problem { message: "bloodpress.toml:$line: $msg" },
+    }
+    let known = [
+        "title", "logo_title", "description", "author", "address", "language",
+        "source", "posts", "out", "static", "assets", "partials", "data",
+        "theme", "posts_per_home", "strict_media", "strict_front_matter",
+        "fields", "menu", "greeting", "social", "params"
+    ]
+    if doc is .Table(entries) {
+        for e in entries {
+            let ok = false
+            for k in known { if k == e.key { ok = true } }
+            if !ok { fail Problem { message: "bloodpress.toml: there is no setting called \"${e.key}\"" } }
+            if e.key == "menu" {
+                if doc.get_array("menu") is .None { fail Problem { message: "bloodpress.toml: write menu items as [[menu]], with two brackets" } }
+            } else if e.key == "social" {
+                if doc.get_array("social") is .None { fail Problem { message: "bloodpress.toml: write social links as [[social]], with two brackets" } }
+            } else if e.key == "greeting" {
+                if !(e.value is .Table { .. }) { fail Problem { message: "bloodpress.toml: write greeting under [greeting]" } }
+            } else if e.key == "params" {
+                if !(e.value is .Table { .. }) { fail Problem { message: "bloodpress.toml: write custom parameters under [params]" } }
+            } else if e.key == "fields" {
+                if doc.get_array("fields") is .None { fail Problem { message: "bloodpress.toml: fields has to be a list of names in quotes" } }
+            } else if e.key == "posts_per_home" {
+                if !(e.value is .Int { .. }) { fail Problem { message: "bloodpress.toml: posts_per_home has to be a number" } }
+            } else if e.key == "strict_media" || e.key == "strict_front_matter" {
+                if !(e.value is .Bool { .. }) { fail Problem { message: "bloodpress.toml: ${e.key} has to be true or false" } }
+            } else if doc.get_str(e.key) is .None {
+                fail Problem { message: "bloodpress.toml: ${e.key} has to be a text in quotes" }
+            }
+        }
+    }
+    let .Some(title) = doc.get_str("title") else {
+        fail Problem { message: "bloodpress.toml: add a title, such as title = \"My Blog\"" }
+    }
+    let raw_theme = doc.get_str("theme") ?? "blood"
+    let theme_file = if raw_theme.ends_with(".blood") { raw_theme.clone() } else { "" }
+    let theme = if theme_file.is_empty() { validate_choice(raw_theme)? } else { "" }
+    let address = validate_address(doc.get_str("address") ?? "")?
+
+    let posts_per_home: u64 = 5
+    if doc.get("posts_per_home") is .Some(.Int { v }) {
+        if v <= 0 { fail Problem { message: "bloodpress.toml: posts_per_home has to be at least 1" } }
+        posts_per_home = v.to_u64()
+    }
+    let strict_media = if doc.get("strict_media") is .Some(.Bool { v }) { v } else { true }
+    let strict_front_matter = if doc.get("strict_front_matter") is .Some(.Bool { v }) { v } else { true }
+    let fields = str_array(doc, "fields", "fields")?
+
+    let menu: Vec<press.MenuItem> = []
+    for item in doc.get_array("menu") ?? [] {
+        let label = item.get_str("label") ?? ""
+        let url = item.get_str("url") ?? ""
+        if label.is_empty() || url.is_empty() {
+            fail Problem { message: "bloodpress.toml: every [[menu]] needs a label and a url" }
+        }
+        menu.push(press.MenuItem { label, url, icon: item.get_str("icon") ?? "" })
+    }
+
+    let greeting = press.Greeting { title: "", body: "" }
+    if doc.get("greeting") is .Some(g) {
+        greeting = press.Greeting {
+            title: g.get_str("title") ?? ""
+            body: g.get_str("body") ?? ""
+        }
+    }
+
+    let socials: Vec<press.Social> = []
+    for item in doc.get_array("social") ?? [] {
+        let name = item.get_str("name") ?? ""
+        let url = item.get_str("url") ?? ""
+        if name.is_empty() || url.is_empty() {
+            fail Problem { message: "bloodpress.toml: every [[social]] needs a name and a url" }
+        }
+        socials.push(press.Social { name, url })
+    }
+
+    let params: Vec<press.Entry> = []
+    if doc.get("params") is .Some(.Table(entries)) {
+        for e in entries {
+            let value = match e.value {
+                .Str { v } => v.clone(),
+                .Int { v } => "$v",
+                .Bool { v } => if v { "true" } else { "false" },
+                _ => fail Problem { message: "bloodpress.toml: params.${e.key} has to be a string, number or boolean" },
+            }
+            params.push(press.Entry { key: e.key.clone(), value })
+        }
+    }
+
+    Config {
+        title: title.clone()
+        logo_title: doc.get_str("logo_title") ?? title
+        description: doc.get_str("description") ?? ""
+        author: doc.get_str("author") ?? ""
+        address
+        language: doc.get_str("language") ?? "en"
+        source: doc.get_str("source") ?? "content"
+        posts: doc.get_str("posts") ?? "posts"
+        out: doc.get_str("out") ?? "site"
+        static_dir: doc.get_str("static") ?? "static"
+        assets_dir: doc.get_str("assets") ?? "assets"
+        partials_dir: doc.get_str("partials") ?? "partials"
+        data_dir: doc.get_str("data") ?? "data"
+        theme
+        theme_file
+        posts_per_home
+        strict_media
+        strict_front_matter
+        fields
+        menu
+        greeting
+        socials
+        params
+    }
+}
+
+/// Converts this engine config into the pure `press.Config` passed to themes.
+pub fn Config.to_press(c: Config) -> press.Config {
+    press.Config {
+        title: c.title.clone()
+        logo_title: c.logo_title.clone()
+        description: c.description.clone()
+        author: c.author.clone()
+        address: c.address.clone()
+        language: c.language.clone()
+        posts_per_home: c.posts_per_home
+        menu: c.menu.clone()
+        greeting: c.greeting.clone()
+        socials: c.socials.clone()
+        params: c.params.clone()
+    }
+}
+
+test "defaults are applied when optional settings are omitted" {
+    let c = Config.parse("title = \"My Log\"")?
+    assert c.logo_title == "My Log"
+    assert c.source == "content"
+    assert c.posts == "posts"
+    assert c.out == "site"
+    assert c.static_dir == "static"
+    assert c.assets_dir == "assets"
+    assert c.partials_dir == "partials"
+    assert c.data_dir == "data"
+    assert c.theme == "blood"
+    assert c.theme_file == ""
+    assert c.posts_per_home == 5
+    assert c.strict_media
+    assert c.strict_front_matter
+}
+
+test "built-in themes and custom theme files are accepted" {
+    assert Config.parse("title = \"A\"\ntheme = \"paper\"")?.theme == "paper"
+    let custom = Config.parse("title = \"A\"\ntheme = \"theme.blood\"")?
+    assert custom.theme == ""
+    assert custom.theme_file == "theme.blood"
+    let bad = try Config.parse("title = \"A\"\ntheme = \"neon\"")
+    assert bad is .Err(p) && p.message.contains("no theme \"neon\"") && p.message.contains("theme.blood")
+}
+
+test "address is validated and stripped of trailing slashes" {
+    assert Config.parse("title = \"A\"\naddress = \"https://vsslog.dev/\"")?.address == "https://vsslog.dev"
+    for bad in ["vsslog.dev", "ftp://vsslog.dev", "https://vsslog.dev?x=1", "https://a//b"] {
+        let r = try Config.parse("title = \"A\"\naddress = \"$bad\"")
+        assert r is .Err(p) && p.message.contains("address")
+    }
+}
+
+test "menu, greeting, social, params and fields parse cleanly" {
+    let toml_text = """
+    title = "Vss Log"
+    fields = ["art", "scene"]
+    posts_per_home = 3
+    [greeting]
+    title = "Hi!"
+    body = "Welcome."
+    [[menu]]
+    label = "About"
+    url = "/about/"
+    icon = "menu/about.svg"
+    [[social]]
+    name = "GitHub"
+    url = "https://github.com/vss96"
+    [params]
+    tagline = "ships"
+    """
+    let c = Config.parse(toml_text)?
+    assert c.fields.len() == 2
+    assert c.posts_per_home == 3
+    assert c.greeting.title == "Hi!"
+    assert c.menu.len() == 1 && c.menu[0].icon == "menu/about.svg"
+    assert c.socials.len() == 1 && c.socials[0].name == "GitHub"
+    assert c.params.len() == 1 && c.params[0].value == "ships"
+}
+
+test "unknown or mistyped settings fail loudly" {
+    let u = try Config.parse("title = \"A\"\ntypo = \"x\"")
+    assert u is .Err(p) && p.message.contains("typo")
+    let m = try Config.parse("title = \"A\"\n[menu]\nlabel = \"x\"\nurl = \"/\"")
+    assert m is .Err(p) && p.message.contains("[[menu]]")
+}

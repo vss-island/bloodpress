@@ -1,0 +1,158 @@
+/// Compiles and runs a blog's own `theme.blood` in a capability-less workspace.
+///
+/// The `theme` package declares `caps: []`, and `runner` calls `theme.render(site)` from a
+/// capability-less helper function. The Blood compiler itself rejects any theme that tries
+/// to read files, use environment variables, spawn processes, or touch the network.
+namespace bloodpress.own
+
+priv const RUNNER_MAIN: str = """
+namespace runner
+
+/// This function has no capabilities, so the theme cannot ask for any.
+priv fn run_theme(site: press.Site) -> press.Output { theme.render(site) }
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 2 { return 2 }
+    let input = std.sys.Fs.read_text(args[0]) catch { _ => return 3 }
+    let site: press.Site = std.json.decode(input) catch { _ => return 4 }
+    let out = run_theme(site)
+    std.sys.write_text(args[1], std.json.encode(out)) catch { _ => return 5 }
+    0
+}
+"""
+
+priv const COMPILE_LIMIT_NS: u64 = 60_000_000_000
+priv const RUN_LIMIT_NS: u64 = 30_000_000_000
+priv const HOUR_NS: i64 = 3_600_000_000_000
+
+priv fn workspace_files(theme_source: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [
+        ("workspace.blood", "Workspace { members: [\"press\", \"theme\", \"runner\"] }\n")
+        ("press/package.blood", "Package { name: \"press\", caps: [] }\n")
+        ("theme/package.blood", "Package { name: \"theme\", caps: [], deps: [Dep { name: \"press\", caps: [] }] }\n")
+        ("runner/package.blood", "Package { name: \"runner\", entry: \"runner.main\", caps: [.Fs, .Env, .Stdio], deps: [Dep { name: \"press\", caps: [] }, Dep { name: \"theme\", caps: [] }] }\n")
+        ("runner/main.blood", RUNNER_MAIN)
+        ("theme/theme.blood", theme_source.clone())
+    ]
+    for (file, source) in bloodpress.embedded.PRESS {
+        out.push(("press/$file", source.clone()))
+    }
+    out
+}
+
+pub fn cache_dir() -> str needs { std.sys.Env } fails { bloodpress.Problem } {
+    if std.sys.Env.var("XDG_CACHE_HOME") is .Some(c) && !c.is_empty() { return "$c/bloodpress" }
+    if std.sys.Env.var("HOME") is .Some(h) && !h.is_empty() { return "$h/.cache/bloodpress" }
+    fail bloodpress.Problem { message: "Bloodpress needs a cache folder to compile custom themes. Set HOME or XDG_CACHE_HOME" }
+}
+
+/// Sanitizes compiler/theme output so it cannot emit GitHub Actions workflow commands.
+pub fn quoted(said: str) -> str { said.replace("::", ": :").replace("##[", "# #[").trim() }
+
+priv fn compile_runner(file: str, folder: str, bin: str, limit: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { bloodpress.Problem, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$folder/bin")?
+    let home = std.sys.Env.var("HOME") ?? ""
+    for program in ["blood", "$home/.blood/bin/blood"] {
+        let c = std.sys.command(program)
+        c.args = ["build", "--dev", "runner.main", "-o", bin.clone()]
+        c.cwd = folder.clone()
+        c.timeout_ns = limit
+        let r = try std.sys.Process.run_status(c)
+        if r is .Err(e) && e.kind is .NotFound { continue }
+        if r is .Err(e) && e.kind is .TimedOut {
+            fail bloodpress.Problem { message: "$file takes too long to compile." }
+        }
+        if r is .Err(_) {
+            fail bloodpress.Problem { message: "Bloodpress can't run $program to compile $file." }
+        }
+        let .Ok(out) = r else { continue }
+        if out.timed_out { fail bloodpress.Problem { message: "$file takes too long to compile." } }
+        if !(out.status is .Code { code: 0 }) {
+            let why = quoted(out.stderr.replace("theme/theme.blood", file))
+            let hint = if why.contains("service_wiring") || why.contains("capability") {
+                "\n\nA theme can only transform press.Site into press.Output. It has no access to files, the network, environment, or other programs."
+            } else {
+                ""
+            }
+            fail bloodpress.Problem { message: "$file has a mistake:\n\n$why$hint" }
+        }
+        return ()
+    }
+    fail bloodpress.Problem { message: "$file is written in Blood, and Blood isn't installed. Get it from https://github.com/anomalyco/blood#get-started" }
+}
+
+priv fn tidy(all: str, current: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let now = std.sys.Fs.stat(current)?.modified.ns
+    for e in std.sys.Fs.list(all)? {
+        let old = "$all/${e.name}"
+        if e.name.starts_with("theme-") && old != current && std.sys.Fs.stat(old)?.modified.ns + HOUR_NS < now {
+            std.sys.Fs.remove_tree(old)?
+        }
+    }
+}
+
+priv fn run_within(file: str, theme_source: str, site: press.Site, compile_limit: u64, run_limit: u64) -> press.Output needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { bloodpress.Problem, std.sys.IoError } {
+    let files = workspace_files(theme_source)
+    let h = std.hash.Xxh64.new(0)
+    for (path, source) in files {
+        h.update(std.bytes.of_str(path))
+        h.update(std.bytes.of_str(source))
+    }
+    let key = h.finish()
+    let all = cache_dir()?
+    let folder = "$all/theme-$key"
+    let bin = "$folder/bin/runner"
+    if !std.sys.Fs.exists(bin)? {
+        for (path, source) in files {
+            std.sys.Fs.make_dir_all("$folder/${bloodpress.folder(path)}")?
+            std.sys.write_text("$folder/$path", source)?
+        }
+        tidy(all, folder) ?? ()
+        compile_runner(file, folder, bin, compile_limit)?
+    }
+
+    let tmp_id = std.hash.xxh64(std.bytes.of_str("${site.config.title}|${site.posts.len()}|${site.pages.len()}|${site.today}"), key)
+    let in_path = "$folder/in-$tmp_id.json"
+    let out_path = "$folder/out-$tmp_id.json"
+    std.sys.write_text(in_path, std.json.encode(site))?
+
+    let c = std.sys.command(bin)
+    c.args = [in_path.clone(), out_path.clone()]
+    c.cwd = folder.clone()
+    c.timeout_ns = run_limit
+    let ran = try std.sys.Process.run_status(c)
+    std.sys.Fs.remove(in_path) ?? ()
+    match ran {
+        .Err(e) => {
+            std.sys.Fs.remove(out_path) ?? ()
+            if e.kind is .TimedOut { fail bloodpress.Problem { message: "$file takes too long. Does it have a loop that never ends?" } }
+            fail bloodpress.Problem { message: "Bloodpress couldn't run the compiled theme for $file: ${e.kind}" }
+        },
+        .Ok(res) => {
+            if res.timed_out {
+                std.sys.Fs.remove(out_path) ?? ()
+                fail bloodpress.Problem { message: "$file takes too long. Does it have a loop that never ends?" }
+            }
+            if !(res.status is .Code { code: 0 }) {
+                std.sys.Fs.remove(out_path) ?? ()
+                let why = quoted(res.stderr.replace("theme/theme.blood", file))
+                fail bloodpress.Problem { message: "$file failed while rendering:\n\n$why" }
+            }
+        },
+    }
+    let raw = std.sys.Fs.read_text(out_path) catch {
+        _ => fail bloodpress.Problem { message: "$file did not produce an output file" },
+    }
+    std.sys.Fs.remove(out_path) ?? ()
+    try {
+        std.json.decode(raw)?
+    } catch {
+        _ => fail bloodpress.Problem { message: "$file returned output that couldn't be read" },
+    }
+}
+
+/// Renders `site` using a user-supplied Blood theme file.
+pub fn render(file: str, theme_source: str, site: press.Site) -> press.Output needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { bloodpress.Problem, std.sys.IoError } {
+    run_within(file, theme_source, site, COMPILE_LIMIT_NS, RUN_LIMIT_NS)?
+}

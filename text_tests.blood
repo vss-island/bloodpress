@@ -1,0 +1,41 @@
+namespace bloodpress
+
+test "quotes curl around words but not in tags or code" {
+    assert smart("<p class=\"a\">It's \"fine\"</p>") == "<p class=\"a\">It’s “fine”</p>"
+    assert smart("<p>&quot;Hi&quot; <code>\"x\"</code> it's</p>") == "<p>“Hi” <code>\"x\"</code> it’s</p>"
+    assert smart("<p>wait... one--two</p>") == "<p>wait… one–two</p>"
+}
+
+test "single-pass fill does not re-scan substituted values" {
+    assert press.fill("<b>{{a}}</b>{{b}}", [("a", "{{b}}"), ("b", "2")]) == "<b>{{b}}</b>2"
+    assert press.fill("{{NAME}}", []) == ""
+}
+
+test "words are counted outside tags" {
+    assert count_words("<p>one <b>two</b></p>\n<p>three</p>") == 3
+}
+
+test "stylesheets lose comments and blank lines" {
+    assert squeeze_css("/* a */\na {\n  b: c;\n}\n\n/* d */") == "a {\nb: c;\n}\n"
+}
+
+test "JSON text cannot break out of a script tag" {
+    assert press.json_text("a \"b\" </script>") == "\"a \\\"b\\\" \\u003c/script>\""
+}
+
+test "folder extracts parent path" {
+    assert folder("a/b/c.html") == "a/b"
+    assert folder("index.html") == ""
+}
+
+test "date formatting produces ISO, long and RFC 822 dates" {
+    let d = press.Date { year: 2026, month: 10, day: 18 }
+    assert press.iso_date(d) == "2026-10-18"
+    assert press.long_date(d) == "October 18, 2026"
+    assert press.rfc822_date(d) == "Sun, 18 Oct 2026 00:00:00 +0000"
+}
+
+test "clean_svg strips Hugo comment and injects ship" {
+    assert press.clean_svg("a.svg", "{{- /* A boat. */ -}}\n<g>{{ partial \"ship.svg\" . }}</g>\n", "<path/>") is .Ok("<g><path/></g>")
+    assert press.clean_svg("a.svg", "<g>{{ .Title }}</g>", "") is .Err(_)
+}
