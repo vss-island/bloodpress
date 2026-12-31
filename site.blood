@@ -590,11 +590,19 @@ pub fn write(b: Built) needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     written.sort()
 
     let stale: Vec<str> = []
+    // In lower case, because a disk can treat `A.txt` and `a.txt` as one file.
+    let owned: Set<str> = Set.new()
     if has_manifest {
         let prev = read_text(manifest_path, manifest_path)?
         for old_rel in prev.lines() {
             let rel = old_rel.trim()
+            let _ = owned.insert(std.text.lower(rel))
             if !rel.is_empty() && safe_rel_path(rel) && !keep.contains(rel) { stale.push(rel) }
+        }
+    }
+    for rel in written {
+        if !owned.contains(std.text.lower(rel)) && std.sys.Fs.exists("${b.out}/$rel")? {
+            fail Problem { message: "\"${b.out}/$rel\" is a file that Bloodpress didn't make, and the site needs that name. Move or remove it and build again" }
         }
     }
     // Until the build is done the manifest lists old and new files, so a build that stops halfway leaves nothing untracked.

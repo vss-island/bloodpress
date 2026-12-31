@@ -35,6 +35,8 @@ empty, apart from `.git`:
 If an older version of Bloodpress created the folder, remove only the old generated files (keeping `.git` if present)
 and build again. Once `.bloodpress-files` exists, future builds remove only stale files recorded in that manifest.
 
+A build also stops when the site needs the name of a file in the output folder that Bloodpress didn't make.
+
 ## Static file conflicts with a page
 
 If a file in `static/` (such as `static/about/index.html` or `static/sitemap.xml`) has the same path as a generated

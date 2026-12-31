@@ -332,8 +332,11 @@ test "a web server that runs as another user can read the site" {
         defer { std.sys.Fs.remove_tree(top) ?? () }
         save("$top/in/bloodpress.toml", "title = \"A\"\n")?
         write(build("$top/in", "$top/out")?)?
+        // A file opened the usual way gets 0644 less the umask of whoever runs the tests.
+        std.sys.Fs.close(std.sys.Fs.open("$top/usual", .CreateNew)?)?
+        let usual = std.sys.Fs.stat("$top/usual")?.mode
         for name in ["index.html", "404.html", MANIFEST_FILE] {
-            assert (std.sys.Fs.stat("$top/out/$name")?.mode & 0o044) == 0o044
+            assert std.sys.Fs.stat("$top/out/$name")?.mode == usual
         }
     }
 }
@@ -343,9 +346,9 @@ test "a build that stopped halfway leaves nothing untracked" {
         std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
         save_blog()?
         write(build("/in", "/out")?)?
-        // A folder where a page should go stops the second build.
+        // A file where the folder of a page should go stops the second build.
         save("/in/content/zebra.md", "---\ntitle: Zebra\n---\n")?
-        std.sys.Fs.make_dir_all("/out/zebra/index.html/x")?
+        save("/out/zebra", "mine")?
         let stopped: Option<()> = try write(build("/in", "/out")?)
         assert stopped is .None
         let listed = std.sys.Fs.read_text("/out/$MANIFEST_FILE")?
@@ -376,5 +379,20 @@ test "undated posts and sites without an address give valid feeds and no sitemap
         assert !std.sys.Fs.read_text("/out/index.xml")?.contains("pubDate")
         assert !std.sys.Fs.read_text("/out/posts/a/index.html")?.contains("datePublished")
         assert !std.sys.Fs.exists("/out/sitemap.xml")?
+    }
+}
+
+test "a build never takes over a file that Bloodpress did not make" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        write(build("/in", "/out")?)?
+        save("/out/notes.txt", "mine")?
+        save("/in/static/notes.txt", "theirs")?
+        let refused = try { write(build("/in", "/out")?)?; "" } catch { Problem { message } => message, _ => ? }
+        assert refused.contains("notes.txt")
+        std.sys.Fs.remove("/in/static/notes.txt")?
+        write(build("/in", "/out")?)?
+        assert std.sys.Fs.read_text("/out/notes.txt")? == "mine"
     }
 }
