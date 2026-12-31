@@ -1,0 +1,186 @@
+/// Custom Kozuki theme for Bloodpress: a 3D printing press with a crimson fountain-nib platen and drifting etched pages.
+namespace theme
+
+pub fn theme() -> look.Theme {
+    look.blood()
+        .starry()
+        .showing(press_machine())
+}
+
+/// A screw printing press drives a crimson fountain-nib platen onto the type bed, and freshly etched pages drift upward.
+fn press_machine() -> look.Symbol {
+    look.symbol("A carved printing press floats over twilight water with fireflies. Its overhead lever spins to drive a crimson fountain-nib platen down onto the type bed, and freshly etched pages lift and drift into the starry sky.", PRESS)
+        .stands_in([.Water, .Fireflies])
+        // A fountain-nib press above a bed bar.
+        .signs("M52 8C52 8 24 44 24 66C24 80 34 88 46 89H58C70 88 80 80 80 66C80 44 52 8 52 8Z|M52 10V48|M45 55a7 7 0 1 0 14 0a7 7 0 1 0 -14 0|M22 96H82", [
+            "M36 42L44 42M60 42L68 42|M32 64L41 64M63 64L72 64|M36 74L46 74M58 74L68 74|M40 34L45 46M64 34L59 46"
+            "M30 96V86M74 96V86|M38 96V89M66 96V89|M26 92H38M66 92H78|M52 89V99"
+            "M14 54H20M84 54H90|M16 42L22 48M88 42L82 48|M16 68L22 62M88 68L82 62|"
+        ])
+}
+
+const PRESS: str = r##"
+const float LOOP=5.6;
+float DROP,ANGLE,IMP,PGLOW;
+vec3 at(){return vec3(.06,.34+sin(T*.55)*.06,0.);}
+float reach(){return 14.5;}
+void pre(){
+  float u=fract(T/LOOP);
+  float dn=smoothstep(.04,.30,u);
+  float up=smoothstep(.46,.74,u);
+  DROP=dn*(1.-up);
+  ANGLE=(dn-up)*3.14159;
+  IMP=smoothstep(.26,.31,u)*(1.-smoothstep(.44,.58,u));
+  PGLOW=smoothstep(.30,.36,u)*(1.-smoothstep(.58,.72,u));
+}
+vec3 turn(vec3 p){
+  p/=1.12;
+  p.xz*=rot(.48+sin(T*.22)*.14+M.x*.32);
+  p.yz*=rot(.08+M.y*.12);
+  return p;
+}
+float sbox(vec3 q,vec3 b,float r){
+  vec3 a=abs(q)-b+r;
+  return length(max(a,0.))+min(max(a.x,max(a.y,a.z)),0.)-r;
+}
+float cyl(vec3 p,float r,float h){
+  vec2 d=vec2(length(p.xz)-r,abs(p.y)-h);
+  return length(max(d,0.))+min(max(d.x,d.y),0.);
+}
+float bed_d(vec3 p){
+  float b1=sbox(p-vec3(0.,-.76,0.),vec3(.96,.12,.58),.035);
+  float b2=sbox(p-vec3(0.,-.93,0.),vec3(1.06,.07,.66),.03);
+  return min(b1,b2);
+}
+float frame_d(vec3 p){
+  vec3 q=p; q.x=abs(q.x);
+  float pil=sbox(q-vec3(.82,-.04,0.),vec3(.11,.66,.13),.025);
+  float top=sbox(p-vec3(0.,.66,0.),vec3(1.00,.12,.16),.03);
+  float boss=cyl(p-vec3(0.,.68,0.),.21,.16);
+  float fin=length(q-vec3(.92,.82,0.))-.085;
+  return min(min(pil,top),min(boss,fin));
+}
+float screw_d(vec3 p){
+  float y0=1.22-DROP*.36;
+  float y1=.18-DROP*.36;
+  float sp=cyl(p-vec3(0.,(y0+y1)*.5,0.),.088,(y0-y1)*.5);
+  vec3 l=p-vec3(0.,y0,0.);
+  l.xz*=rot(ANGLE);
+  float lv=sbox(l,vec3(.66,.048,.048),.025);
+  vec3 k=l; k.x=abs(k.x)-.68;
+  float knob=length(k)-.105;
+  float hub=cyl(l,.13,.08);
+  return min(min(sp,lv),min(knob,hub));
+}
+float nib_d(vec3 p){
+  vec3 q=p; q.y+=DROP*.36;
+  float plat=sbox(q-vec3(0.,-.22,0.),vec3(.62,.075,.40),.028);
+  vec3 n=q-vec3(0.,.18,0.);
+  float t=clamp((n.y+.32)/.64,0.,1.);
+  float w=mix(.22,.38,smoothstep(0.,.28,t))*pow(max(1.-max(t-.18,0.)/.82,0.),.78)+.015;
+  float th=.125*(1.-.45*t);
+  float body=max(max(abs(n.x)-w,abs(n.z)-th),abs(n.y)-.32);
+  body=max(body,(abs(n.x)*.45+abs(n.z)*1.1)-(w*.45+th*.95));
+  float slit=sbox(n-vec3(0.,.15,0.),vec3(.024,.19,.24),.003);
+  float eye=length(n.xy-vec2(0.,-.04))-.088;
+  float nib=max(body,max(-slit,-eye));
+  return min(plat,nib*.72);
+}
+vec3 sheet_local(vec3 p,int idx,out float sc){
+  float fi=float(idx);
+  float ph=fract(T/LOOP+fi/3.);
+  float rise=smoothstep(0.,.95,ph);
+  sc=smoothstep(0.,.12,ph)*(1.-smoothstep(.80,1.,ph));
+  vec3 pos=vec3(.38+rise*1.08,-.50+rise*1.58,-.05+.32*sin(rise*3.14159));
+  vec3 q=p-pos;
+  q.xz*=rot(.35+rise*1.15+fi*.6);
+  q.xy*=rot(-.18-.35*rise+.12*sin(T*2.2+fi*2.1));
+  q.yz*=rot(.22*sin(rise*4.2+fi));
+  q.z-=.16*q.x*q.x;
+  return q;
+}
+float pages_d(vec3 p,out int best,out vec3 bq,out float bsc){
+  float d=9.; best=-1; bq=vec3(0.); bsc=0.;
+  for(int i=0;i<3;i++){
+    float sc;
+    vec3 q=sheet_local(p,i,sc);
+    if(sc<.01)continue;
+    float s=sbox(q,vec3(.30,.22,.012)*sc,.004*sc)*.8;
+    if(s<d){d=s;best=i;bq=q/max(sc,.01);bsc=sc;}
+  }
+  return d;
+}
+float map(vec3 p){
+  p=turn(p);
+  float d=min(bed_d(p),frame_d(p));
+  d=min(d,min(screw_d(p),nib_d(p)));
+  int bi; vec3 bq; float bsc;
+  d=min(d,pages_d(p,bi,bq,bsc));
+  return d*1.12;
+}
+vec3 skin(vec3 p,vec3 d,float t){
+  vec3 n=nor(p),q=turn(p);
+  float db=bed_d(q),df=frame_d(q),ds=screw_d(q),dn=nib_d(q);
+  int bi; vec3 bq; float bsc;
+  float dp=pages_d(q,bi,bq,bsc);
+  vec3 k=rock(p,d,n,h1(floor(q*60.)));
+  float g=9.,gl=.9;
+  if(dp<min(min(db,df),min(ds,dn))){
+    vec2 u=bq.xy;
+    k=mix(k*1.35+tint(vec3(.22,.12,.14)),G*.42,.18);
+    float brd=abs(max(abs(u.x)-.26,abs(u.y)-.18))-.007;
+    float hdr=bar(u-vec2(-.06,.105),vec2(.13,.017));
+    float dot_d=length(u-vec2(.165,.105))-.026;
+    float l1=bar(u-vec2(-.01,.03),vec2(.19,.01));
+    float l2=bar(u-vec2(-.03,-.025),vec2(.17,.01));
+    float l3=bar(u-vec2(-.02,-.08),vec2(.18,.01));
+    float l4=bar(u-vec2(-.06,-.135),vec2(.14,.01));
+    g=min(min(brd,min(hdr,dot_d)),min(min(l1,l2),min(l3,l4)));
+    return etch(k,g,t,1.1+.75*PGLOW);
+  }
+  if(dn<min(min(db,df),ds)){
+    vec3 nq=q; nq.y+=DROP*.36;
+    vec3 nn=nq-vec3(0.,.18,0.);
+    k=k*1.15+tint(vec3(.16,.02,.03));
+    float eye_ring=abs(length(nn.xy-vec2(0.,-.04))-.095)-.018;
+    float slit_e=max(abs(abs(nn.x)-.028)-.01,max(.03-nn.y,nn.y-.33));
+    float pbar=max(bar(nq.xy-vec2(0.,-.22),vec2(.24,.018)),abs(nq.z)-.42);
+    g=min(min(eye_ring,slit_e),pbar);
+    gl=1.05+1.85*IMP+.45*sweep(p.y);
+    k+=HALO*.38*IMP*exp(-length(nn.xy-vec2(0.,-.04))*4.5);
+    return etch(k,g,t,gl);
+  }
+  if(ds<min(db,df)){
+    k=k*1.25+tint(vec3(.14,.05,.05));
+    float y0=1.22-DROP*.36;
+    if(q.y<y0-.1){
+      float th=abs(fract(q.y*9.+atan(q.z,q.x)/6.283185)-.5)*.11-.013;
+      g=th; gl=.85+.7*IMP;
+    }else{
+      vec3 l=q-vec3(0.,y0,0.); l.xz*=rot(ANGLE);
+      g=abs(abs(l.x)-.68)-.016; gl=1.1+.8*IMP;
+    }
+    return etch(k,g,t,gl);
+  }
+  if(db<df){
+    if(q.y>-.66){
+      float chase=abs(max(abs(q.x)-.70,abs(q.z)-.36))-.015;
+      float lines=max(abs(fract(q.z*7.5)-.5)*.13-.012,max(abs(q.x)-.56,abs(q.z)-.26));
+      float ring=abs(length(q.xz)-(.16+.78*(1.-IMP)))-.025;
+      g=min(chase,lines);
+      if(IMP>.02)g=min(g,ring);
+      gl=.95+1.7*IMP;
+    }else{
+      g=abs(q.y+.84)-.012; gl=.6+.5*IMP;
+    }
+    k+=HALO*.45*IMP*exp(-length(q.xz)*2.2);
+    return etch(k,g,t,gl);
+  }
+  vec3 fq=q; fq.x=abs(fq.x);
+  float flute=max(abs(fq.x-.82)-.018,max(abs(q.y+.04)-.54,abs(q.z)-.14));
+  float crown=abs(max(abs(q.x)-.86,abs(q.y-.66)-.06))-.014;
+  g=min(flute,crown);
+  gl=.75+1.1*sweep(p.y)+.5*IMP;
+  return etch(k,g,t,gl);
+}
+"##
