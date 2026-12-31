@@ -15,7 +15,7 @@ All settings live in `bloodpress.toml`. Only `title` is required. Unknown or mis
 | `source` | `"content"` | Folder containing standalone pages and `posts` |
 | `posts` | `"posts"` | Subfolder inside `source` containing blog posts |
 | `out` | `"site"` | Output folder; must not overlap the project root or any input folder |
-| `static` | `"static"` | Folder copied verbatim into the output |
+| `static` | `"static"` | Folder copied verbatim into the output, without hidden files other than `.well-known/` |
 | `assets` | `"assets"` | Optional folder with `css/*.css` and `js/*.js` to minify/hash |
 | `partials` | `"partials"` | Optional folder loaded into `site.partials` |
 | `data` | `"data"` | Optional folder of `.yaml`, `.yml`, `.toml` and `.json` files loaded into `site.data` |

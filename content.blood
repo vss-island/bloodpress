@@ -14,6 +14,17 @@ priv fn field(doc: yaml.Doc, node: yaml.NodeId, key: str) -> str {
     if doc.get(node, key) is .Some(id) && !doc.is_null(id) { doc.as_str(id) ?? "" } else { "" }
 }
 
+/// A setting that is `true` or `false`. Anything else stops the build, so `draft: yes` never publishes a draft.
+priv fn flag(file: str, doc: yaml.Doc, node: yaml.NodeId, key: str) -> bool fails { Problem } {
+    let .Some(id) = doc.get(node, key) else { return false }
+    if doc.is_null(id) { return false }
+    match std.text.ascii_lower_str(doc.as_str(id) ?? "") {
+        "true" => true,
+        "false" => false,
+        _ => fail Problem { message: "$file: $key has to be true or false" },
+    }
+}
+
 priv fn list_field(doc: yaml.Doc, node: yaml.NodeId, key: str) -> Vec<str> {
     let out: Vec<str> = []
     let .Some(id) = doc.get(node, key) else { return out }
@@ -293,6 +304,7 @@ pub fn parse_page(file: str, source: str, is_post: bool, extra_keys: Vec<str>, s
         check_keys(file, doc, root, known, "the front matter")?
     }
     let url = field(doc, root, "url")
+    if !url.is_empty() && !url.starts_with("/") { url = "/$url" }
     let given = field(doc, root, "slug")
     let slug = if given.is_empty() { page_slug(file) } else { given }
     let path = if is_post {
@@ -306,6 +318,9 @@ pub fn parse_page(file: str, source: str, is_post: bool, extra_keys: Vec<str>, s
     }
     if path.contains("..") || path.contains("//") {
         fail Problem { message: "$file: address \"$path\" can't contain \"..\" or \"//\"" }
+    }
+    for c in ["?", "#", "%", "\\"] {
+        if path.contains(c) { fail Problem { message: "$file: address \"$path\" can't contain \"$c\"" } }
     }
     let (body, shortcodes) = render_body(file, rest)
     let word_count = count_words(body)
@@ -334,8 +349,8 @@ pub fn parse_page(file: str, source: str, is_post: bool, extra_keys: Vec<str>, s
             cover: parse_cover(file, doc, root)?
             layout: field(doc, root, "layout")
             is_post
-            hide_meta: field(doc, root, "hidemeta") == "true"
-            hide_share: field(doc, root, "disableShare") == "true"
+            hide_meta: flag(file, doc, root, "hidemeta")?
+            hide_share: flag(file, doc, root, "disableShare")?
             tags: list_field(doc, root, "tags")
             categories: list_field(doc, root, "categories")
             extra
@@ -345,7 +360,7 @@ pub fn parse_page(file: str, source: str, is_post: bool, extra_keys: Vec<str>, s
             shortcodes
             source_file: file.clone()
         }
-        hidden: field(doc, root, "draft") == "true"
+        hidden: flag(file, doc, root, "draft")?
     }
 }
 

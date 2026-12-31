@@ -12,6 +12,15 @@ content/posts/a.md and content/posts/b.md would both write to /posts/hello/. Giv
 
 Give one file a different `slug` or `url`.
 
+## Addresses that can't work
+
+A `slug` or `url` can't contain `?`, `#`, `%`, `\`, `..` or `//`, because the page could not be reached there.
+
+## Switches that aren't true or false
+
+`draft`, `hidemeta` and `disableShare` have to be `true` or `false`. Anything else, such as `draft: yes`, stops the
+build, so that a draft is never published by accident.
+
 ## Unsafe output folder
 
 The output directory cannot be the project root, contain the project root or `theme.blood`, or overlap `content`,
@@ -26,11 +35,18 @@ empty, apart from `.git`:
 If an older version of Bloodpress created the folder, remove only the old generated files (keeping `.git` if present)
 and build again. Once `.bloodpress-files` exists, future builds remove only stale files recorded in that manifest.
 
+A build also stops when the site needs the name of a file in the output folder that Bloodpress didn't make.
+
 ## Static file conflicts with a page
 
 If a file in `static/` (such as `static/about/index.html` or `static/sitemap.xml`) has the same path as a generated
 page or asset, the build stops instead of silently overwriting it. `static/robots.txt` is allowed so you can supply
 your own `robots.txt`.
+
+## Symbolic links in static
+
+A symbolic link in `static/` stops the build. Put the file itself there. Hidden files are left out, except the
+`static/.well-known/` folder.
 
 ## Missing or external media
 

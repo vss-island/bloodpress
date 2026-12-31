@@ -8,6 +8,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Install Blood
@@ -16,6 +17,10 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
           sh "$RUNNER_TEMP/install.sh" --version "$version"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check that the embedded theme and SDK are up to date
+        run: |
+          blood run bloodpress.embed.main
+          git diff --exit-code
       - run: blood check
       - run: blood lint
       - run: blood test
@@ -24,6 +29,7 @@ jobs:
         run: ./bloodpress build example
   action:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./

@@ -33,16 +33,25 @@ priv fn read_text(path: str, shown: str) -> str needs { std.sys.Fs } fails { Pro
     }
 }
 
+/// Writes a file that other users, such as a web server, can read. `std.sys.write_text` makes it private and flushes the disk.
+priv fn save_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+}
+
 priv fn hash16(text: str) -> str {
     let hex = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text)))
     hex[0..16].clone()
 }
 
-priv fn collect_static(top: str, rel: str, mut out: Vec<StaticFile>) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn collect_static(top: str, rel: str, mut out: Vec<StaticFile>) needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     let dir = if rel.is_empty() { top.clone() } else { "$top/$rel" }
     for entry in std.sys.Fs.list(dir)? {
-        if entry.name.starts_with(".") { continue }
+        // Hidden files stay out, except the folder that web standards such as security.txt use.
+        if entry.name.starts_with(".") && !(rel.is_empty() && entry.name == ".well-known") { continue }
         let path = if rel.is_empty() { entry.name.clone() } else { "$rel/${entry.name}" }
+        if entry.kind is .Symlink {
+            fail Problem { message: "$top/$path is a symbolic link, which can't be published. Put the file itself there" }
+        }
         if entry.kind is .Dir {
             collect_static(top, path, mut out)?
         } else if entry.kind is .File {
@@ -557,6 +566,19 @@ priv fn prune_empty_parents(root: str, rel: str) needs { std.sys.Fs } {
     }
 }
 
+/// Finds something at `rel` that the previous build didn't make. A folder is fine when all its files are from that build.
+priv fn foreign(root: str, rel: str, owned: Set<str>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let full = "$root/$rel"
+    if owned.contains(std.text.lower(rel)) || !std.sys.Fs.exists(full)? { return .None }
+    if !(std.sys.Fs.stat(full)?.kind is .Dir) { return .Some(rel.clone()) }
+    let entries = std.sys.Fs.list(full)?
+    if entries.is_empty() { return .Some(rel.clone()) }
+    for entry in entries {
+        if foreign(root, "$rel/${entry.name}", owned)? is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
 /// Writes a built site to disk, removing only stale files recorded in the previous build's manifest.
 pub fn write(b: Built) needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     let manifest_path = "${b.out}/$MANIFEST_FILE"
@@ -580,46 +602,42 @@ pub fn write(b: Built) needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     }
     written.sort()
 
+    let stale: Vec<str> = []
+    // In lower case, because a disk can treat `A.txt` and `a.txt` as one file.
+    let owned: Set<str> = Set.new()
     if has_manifest {
-        let prev_opt: Option<str> = try std.sys.Fs.read_text(manifest_path)
-        if prev_opt is .Some(prev) {
-            for old_rel in prev.lines() {
-                let rel = old_rel.trim()
-                if rel.is_empty() || !safe_rel_path(rel) || keep.contains(rel) { continue }
-                let full = "${b.out}/$rel"
-                if std.sys.Fs.exists(full)? {
-                    std.sys.Fs.remove(full)?
-                    prune_empty_parents(b.out, rel)
-                }
-            }
+        let prev = read_text(manifest_path, manifest_path)?
+        for rel in prev.lines() {
+            let _ = owned.insert(std.text.lower(rel))
+            if !rel.is_empty() && safe_rel_path(rel) && !keep.contains(rel) { stale.push(rel.clone()) }
         }
-    } else {
-        std.sys.Fs.make_dir_all(b.out)?
-        std.sys.write_text(manifest_path, "")?
+    }
+    for rel in written {
+        if foreign(b.out, rel, owned)? is .Some(found) {
+            fail Problem { message: "\"${b.out}/$found\" is something that Bloodpress didn't make, and the site needs that name. Move or remove it and build again" }
+        }
+    }
+    // Until the build is done the manifest lists old and new files, so a build that stops halfway leaves nothing untracked.
+    std.sys.Fs.make_dir_all(b.out)?
+    let either = written.clone()
+    for rel in stale { either.push(rel.clone()) }
+    save_text(manifest_path, "${std.text.join(either, "\n")}\n")?
+
+    for rel in stale {
+        let full = "${b.out}/$rel"
+        if std.sys.Fs.exists(full)? {
+            std.sys.Fs.remove(full)?
+            prune_empty_parents(b.out, rel)
+        }
     }
     let made: Set<str> = Set.new()
-    for f in b.files {
-        let dir = folder(f.path)
-        if made.insert(dir.clone()) {
-            if dir.is_empty() {
-                std.sys.Fs.make_dir_all(b.out)?
-            } else {
-                std.sys.Fs.make_dir_all("${b.out}/$dir")?
-            }
-        }
-        std.sys.write_text("${b.out}/${f.path}", f.text)?
+    for rel in written {
+        let dir = folder(rel)
+        if !dir.is_empty() && made.insert(dir.clone()) { std.sys.Fs.make_dir_all("${b.out}/$dir")? }
     }
+    for f in b.files { save_text("${b.out}/${f.path}", f.text)? }
     for sf in b.static_files {
-        let dir = folder(sf.path)
-        if made.insert(dir.clone()) {
-            if dir.is_empty() {
-                std.sys.Fs.make_dir_all(b.out)?
-            } else {
-                std.sys.Fs.make_dir_all("${b.out}/$dir")?
-            }
-        }
         let _ = std.sys.Fs.copy_file(sf.from, "${b.out}/${sf.path}")?
     }
-    std.sys.Fs.make_dir_all(b.out)?
-    std.sys.write_text(manifest_path, "${std.text.join(written, "\n")}\n")?
+    save_text(manifest_path, "${std.text.join(written, "\n")}\n")?
 }

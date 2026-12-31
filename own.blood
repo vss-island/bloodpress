@@ -102,6 +102,14 @@ priv fn run_within(file: str, theme_source: str, site: press.Site, compile_limit
     let key = h.finish()
     let all = cache_dir()?
     let folder = "$all/theme-$key"
+    std.sys.Fs.make_dir_all(folder)?
+    // Builds that run at the same time share this folder, so they take turns.
+    std.sys.Fs.with_lock("$folder/lock", .Exclusive, || {
+        render_in(file, files, site, all, folder, key, compile_limit, run_limit)?
+    })?
+}
+
+priv fn render_in(file: str, files: Vec<(str, str)>, site: press.Site, all: str, folder: str, key: u64, compile_limit: u64, run_limit: u64) -> press.Output needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { bloodpress.Problem, std.sys.IoError } {
     let bin = "$folder/bin/runner"
     if !std.sys.Fs.exists(bin)? {
         for (path, source) in files {
@@ -109,7 +117,9 @@ priv fn run_within(file: str, theme_source: str, site: press.Site, compile_limit
             std.sys.write_text("$folder/$path", source)?
         }
         tidy(all, folder) ?? ()
-        compile_runner(file, folder, bin, compile_limit)?
+        // Renamed when it is complete, so a compile that is cut off is never taken for a finished one.
+        compile_runner(file, folder, "$bin.new", compile_limit)?
+        std.sys.Fs.rename("$bin.new", bin)?
     }
 
     let tmp_id = std.hash.xxh64(std.bytes.of_str("${site.config.title}|${site.posts.len()}|${site.pages.len()}|${site.today}"), key)
