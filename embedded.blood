@@ -350,7 +350,7 @@ pub fn url_encode(s: str) -> str {
     out
 }
 
-/// Converts a label into a URL-safe slug: `"Go fast"` -> `"go-fast"`, `"C/C++"` -> `"c-c"`.
+/// Converts a label into a URL-safe slug: `"Go fast"` -> `"go-fast"`, `"C++"` -> `"c-plus-plus"`, `"C#"` -> `"c-sharp"`.
 pub fn slugify(name: str) -> str {
     let lower = std.text.ascii_lower_str(name.trim())
     let out = std.bytes.Bytes.with_capacity(lower.len())
@@ -363,6 +363,15 @@ pub fn slugify(name: str) -> str {
             dash = false
             out.push_byte(c)
         } else {
+            // Right after a letter or digit, `+` and `#` are part of the name: C, C++ and C# are three languages.
+            let before = if i == 0 { ' ' } else { lower.byte(i - 1) }
+            let named = !out.is_empty() && before != ' ' && (!dash || before == '+')
+            let ends = i + 1 == lower.len() || lower.byte(i + 1) == ' ' || lower.byte(i + 1) == '/' || lower.byte(i + 1) == ','
+            if c == '+' && named {
+                out.push_str("-plus")
+            } else if c == '#' && named && ends {
+                out.push_str("-sharp")
+            }
             dash = true
         }
     }

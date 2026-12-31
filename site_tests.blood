@@ -162,7 +162,7 @@ test "tags differing only by case or punctuation merge into one slug" {
         write(build("/in", "/out")?)?
         let go_page = std.sys.Fs.read_text("/out/tags/go/index.html")?
         assert go_page.contains("/posts/old/") && go_page.contains("/posts/new/") && go_page.contains("/posts/lower/")
-        assert std.sys.Fs.exists("/out/tags/c-c/index.html")?
+        assert std.sys.Fs.exists("/out/tags/c-c-plus-plus/index.html")?
         save("/in/content/posts/sym.md", "---\ntitle: Sym\ndate: 2001-06-07\ntags: [\"+++\"]\n---\nHi\n")?
         assert build_problem("/in", "/out").contains("no letters or digits")
     }
@@ -228,5 +228,66 @@ test "write clears stale files from previous builds while preserving .git" {
         write(build("/in", "/out")?)?
         assert !std.sys.Fs.exists("/out/posts/old/index.html")?
         assert std.sys.Fs.exists("/out/.git/HEAD")?
+    }
+}
+
+test "a build never empties a folder that Bloodpress didn't make" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/docs/notes.txt", "mine")?
+        let refused = try { write(build("/in", "/docs")?)?; "" } catch { Problem { message } => message, _ => ? }
+        assert refused.contains("notes.txt")
+        assert std.sys.Fs.read_text("/docs/notes.txt")? == "mine"
+        assert !std.sys.Fs.exists("/docs/index.html")?
+        // An empty folder is fine, and so is one from an earlier build that stopped halfway.
+        std.sys.Fs.make_dir_all("/empty")?
+        write(build("/in", "/empty")?)?
+        std.sys.Fs.remove("/empty/index.html")?
+        write(build("/in", "/empty")?)?
+        assert std.sys.Fs.exists("/empty/index.html")?
+    }
+}
+
+test "the output folder is compared by where it really is" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        for bad in ["/in", "/", "/in/../in", "/in/content/new"] {
+            assert build_problem("/in", bad).contains("folder of its own")
+        }
+    }
+}
+
+test "links to addresses with accents are found" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/content/posts/cafe.md", "---\ntitle: Café\ndate: 2001-05-05\nslug: café\n---\n<p id=\"crème\">x</p>\n")?
+        save("/in/content/about.md", "---\ntitle: About\n---\n[a](/posts/café/) [b](/posts/caf%C3%A9/#crème)\n")?
+        assert build_problem("/in", "/out") == ""
+        save("/in/content/about.md", "---\ntitle: About\n---\n[a](/posts/cafè/)\n")?
+        assert build_problem("/in", "/out").contains("broken link")
+    }
+}
+
+test "C, C# and C++ are three tags" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/content/posts/c.md", "---\ntitle: C\ndate: 2001-05-05\ntags: [C, \"C#\", C++]\n---\n")?
+        write(build("/in", "/out")?)?
+        for slug in ["c", "c-sharp", "c-plus-plus"] { assert std.sys.Fs.exists("/out/tags/$slug/index.html")? }
+    }
+}
+
+test "a static file can't replace a page" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/static/robots.txt", "User-agent: *\n")?
+        assert build_problem("/in", "/out") == ""
+        save("/in/static/about/index.html", "mine")?
+        assert build_problem("/in", "/out").contains("static/about/index.html")
     }
 }

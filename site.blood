@@ -169,7 +169,7 @@ priv fn extract_hrefs(html_text: str) -> Vec<str> {
 }
 
 priv fn resolve_href(from_route: str, raw_href: str, base_path: str) -> Option<(str, str)> {
-    let href = raw_href.trim()
+    let href = html.decode_entities(raw_href.trim())
     if href.is_empty()
         || href.starts_with("http://")
         || href.starts_with("https://")
@@ -192,7 +192,7 @@ priv fn resolve_href(from_route: str, raw_href: str, base_path: str) -> Option<(
     if path_part.is_empty() {
         let clean_from = from_route.clone()
         while clean_from.starts_with("/") { clean_from = clean_from[1..clean_from.len()].clone() }
-        return .Some((clean_from, frag))
+        return .Some((clean_from, decode_path(frag)))
     }
     let resolved = if path_part.starts_with("/") {
         let stripped = if !base_path.is_empty() && path_part.starts_with("$base_path/") {
@@ -213,7 +213,8 @@ priv fn resolve_href(from_route: str, raw_href: str, base_path: str) -> Option<(
         std.path.normalize("$base_dir$path_part")
     }
     while resolved.starts_with("/") { resolved = resolved[1..resolved.len()].clone() }
-    .Some((resolved, frag))
+    // Markdown writes `é` as `%C3%A9`, but files and anchors have the letter itself.
+    .Some((decode_path(resolved), decode_path(frag)))
 }
 
 priv fn target_file(valid: Set<str>, target: str) -> Option<str> {
@@ -282,6 +283,19 @@ priv fn under(path: str, base: str) -> bool {
     path == base || base == "/" || path.starts_with("$base/")
 }
 
+/// `path` from the root of the file system, with links followed. The end of it doesn't have to exist.
+priv fn real(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.resolve(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            let parent = std.path.parent(path) ?? "."
+            let name = std.path.file_name(path) ?? ""
+            if name.is_empty() || parent == path { return path.clone() }
+            std.path.join(real(if parent.is_empty() { "." } else { parent })?, name)
+        },
+        _ => ?,
+    }
+}
+
 priv fn safe_rel_path(path: str) -> bool {
     if path.is_empty() || path.starts_with("/") || path.contains("\\") { return false }
     for part in path.split("/") {
@@ -329,8 +343,9 @@ pub fn build(dir: str, to: str = "", include_drafts: bool = false) -> Built need
     let partials_dir = std.path.normalize(std.path.join(dir, cfg.partials_dir))
     let data_dir = std.path.normalize(std.path.join(dir, cfg.data_dir))
     let out = std.path.normalize(if to.is_empty() { std.path.join(dir, cfg.out) } else { to.clone() })
-    let norm_dir = std.path.normalize(dir)
-    if out == norm_dir || under(norm_dir, out) {
+    // Links and relative paths can hide that two folders are the same, so compare where they really are.
+    let real_out = real(out)?
+    if under(real(std.path.normalize(dir))?, real_out) {
         fail Problem { message: "The site can't go to \"$out\". It needs a folder of its own, outside of the project" }
     }
     let input_dirs = [
@@ -341,13 +356,14 @@ pub fn build(dir: str, to: str = "", include_drafts: bool = false) -> Built need
         (cfg.data_dir.clone(), data_dir.clone()),
     ]
     for (label, folder_path) in input_dirs {
-        if under(out, folder_path) || under(folder_path, out) {
+        let real_input = real(folder_path)?
+        if under(real_out, real_input) || under(real_input, real_out) {
             fail Problem { message: "The site can't go to \"$out\". It needs a folder of its own, outside of $label" }
         }
     }
     if !cfg.theme_file.is_empty() {
         let theme_full = std.path.normalize(std.path.join(dir, cfg.theme_file))
-        if under(theme_full, out) {
+        if under(real(theme_full)?, real_out) {
             fail Problem { message: "The site can't go to \"$out\". It needs a folder of its own, outside of ${cfg.theme_file}" }
         }
     }
@@ -447,6 +463,12 @@ pub fn build(dir: str, to: str = "", include_drafts: bool = false) -> Built need
         if f.path.ends_with(".html") && f.path != "404.html" { page_count += 1 }
         files.push(f.clone())
     }
+    for sf in static_files {
+        // A site can bring its own robots.txt.
+        if sf.path != "robots.txt" && emitted.contains(sf.path) {
+            fail Problem { message: "${cfg.static_dir}/${sf.path} has the name of a file that the site makes, and would replace it. Rename or delete it" }
+        }
+    }
     if cfg.strict_links {
         check_links(site, files, static_files)?
     }
@@ -454,10 +476,23 @@ pub fn build(dir: str, to: str = "", include_drafts: bool = false) -> Built need
     Built { out, base_path, files, static_files, pages: page_count }
 }
 
-priv fn clear_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !std.sys.Fs.exists(dir)? { return () }
-    for entry in std.sys.Fs.list(dir)? {
-        if entry.name == ".git" { continue }
+/// The file that says a folder was made by Bloodpress, so the next build may empty it.
+priv const MARK: str = ".bloodpress"
+
+/// Empties `dir` for a new build. A folder with files that Bloodpress didn't make is left as it is.
+priv fn clear_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    std.sys.Fs.make_dir_all(dir)?
+    let ours = std.sys.Fs.exists("$dir/$MARK")?
+    let old = std.sys.Fs.list(dir)?
+    for entry in old {
+        if !ours && entry.name != ".git" {
+            fail Problem { message: "\"$dir\" has files that Bloodpress didn't make, such as ${entry.name}, and a build would delete them. Choose another folder. If an older Bloodpress made this one, delete it and build again" }
+        }
+    }
+    // Written first and never cleared, so a build that was interrupted can be run again.
+    std.sys.write_text("$dir/$MARK", "Bloodpress made this folder, and empties it before each build. Keep your own files somewhere else.\n")?
+    for entry in old {
+        if entry.name == ".git" || entry.name == MARK { continue }
         let full = "$dir/${entry.name}"
         if entry.kind is .Dir {
             std.sys.Fs.remove_tree(full)?
@@ -468,7 +503,7 @@ priv fn clear_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 /// Writes a built site to disk, clearing stale files from previous builds (preserving `.git`).
-pub fn write(b: Built) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn write(b: Built) needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     clear_dir(b.out)?
     let made: Set<str> = Set.new()
     for f in b.files {
