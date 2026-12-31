@@ -3,14 +3,20 @@ namespace theme
 
 pub fn theme() -> look.Theme {
     look.blood()
+        .painted(look.Paint {
+            sky_top: "#1b0d1f", sky: "#8c2b36", horizon: "#f2a463", sun: "#fff2d6"
+            far: "#7a3b48", near: "#29101d"
+            grass_dark: "#161412", grass_light: "#544734", bloom: "#ffd580", leaf_dark: "#4f0f1a", leaf_light: "#e65330"
+        })
         .starry()
+        .scenery(WASHITSU)
         .showing(press_machine())
 }
 
 /// A screw printing press drives a crimson fountain-nib platen onto the type bed, and freshly etched pages drift upward.
 fn press_machine() -> look.Symbol {
-    look.symbol("A carved printing press floats over twilight water with fireflies. Its overhead lever spins to drive a crimson fountain-nib platen down onto the type bed, and freshly etched pages lift and drift into the starry sky.", PRESS)
-        .stands_in([.Water, .Fireflies])
+    look.symbol("Inside a traditional Japanese room framed by glowing shoji screens, cedar beams and a hanging paper lantern, a carved printing press floats in the open doorway over twilight garden water. Its overhead lever spins to drive a crimson fountain-nib platen onto the type bed while freshly etched pages drift upward.", PRESS)
+        .stands_in([.Water, .Trees, .Fireflies])
         // A fountain-nib press above a bed bar.
         .signs("M52 8C52 8 24 44 24 66C24 80 34 88 46 89H58C70 88 80 80 80 66C80 44 52 8 52 8Z|M52 10V48|M45 55a7 7 0 1 0 14 0a7 7 0 1 0 -14 0|M22 96H82", [
             "M36 42L44 42M60 42L68 42|M32 64L41 64M63 64L72 64|M36 74L46 74M58 74L68 74|M40 34L45 46M64 34L59 46"
@@ -182,5 +188,95 @@ vec3 skin(vec3 p,vec3 d,float t){
   g=min(flute,crown);
   gl=.75+1.1*sweep(p.y)+.5*IMP;
   return etch(k,g,t,gl);
+}
+"##
+
+const WASHITSU: str = r##"
+float mask(float d,float px){return 1.-smoothstep(-px,px,d);}
+float srect(vec2 p,vec2 b){vec2 d=abs(p)-b;return max(d.x,d.y);}
+vec3 cedar(vec2 p,float vert){
+  float gr=fb(vert>.5?vec2(p.x*85.,p.y*12.):vec2(p.x*12.,p.y*85.));
+  return mix(vec3(.13,.065,.045),vec3(.25,.135,.085),smoothstep(.25,.78,gr));
+}
+vec3 shoji(vec2 p,vec2 o,float px){
+  vec2 q=p-o;
+  float fib=fb(p*52.);
+  float glow=exp(-length(q-vec2(0.,.18))*2.4);
+  vec3 paper=mix(vec3(.72,.44,.28),vec3(.99,.84,.58),.35+.45*glow+.12*(fib-.5));
+  float bm=1.-smoothstep(0.,.016,abs(q.x-.04*sin(q.y*16.)+.03));
+  float lf=(1.-smoothstep(0.,.022,length((q-vec2(-.02,.22))*vec2(1.,2.6))-.035))
+          +(1.-smoothstep(0.,.022,length((q-vec2(.07,.16))*vec2(1.4,2.8))-.03));
+  paper=mix(paper,vec3(.28,.14,.11),clamp(bm*.22+lf*.26,0.,.38));
+  float gx=abs(fract(q.x*7.5+.5)-.5)/7.5;
+  float gy=abs(fract(q.y*9.5+.5)-.5)/9.5;
+  float grid=min(gx,gy)-.0055;
+  vec3 wd=cedar(p,gx<gy?1.:0.);
+  vec3 col=mix(paper,wd,mask(grid,px));
+  float kick=mask(p.y-.092,px);
+  vec3 kb=cedar(p,0.)*(.85+.25*(1.-smoothstep(0.,.015,abs(p.y-.092))));
+  col=mix(col,kb,kick);
+  col=mix(col,wd*1.15,mask(abs(p.y-.094)-.007,px));
+  return col;
+}
+vec3 scenery(vec2 p,vec3 c,float px){
+  if(p.y<0.)return c;
+  float left_in=mask(p.x+.55,px);
+  float right_in=mask(.39-p.x,px);
+  if(p.y<.35){
+    if(p.x<-.54)c=mix(c,shoji(p,vec2(-.82,0.),px),left_in);
+    if(p.x>.38)c=mix(c,shoji(p,vec2(.62,0.),px),right_in);
+  }
+  vec2 sc=p-vec2(-.96,.21);
+  float sbox_d=srect(sc,vec2(.072,.105));
+  if(sbox_d<.02&&p.x<-.58&&p.y<.34){
+    vec3 silk=mix(vec3(.24,.12,.11),vec3(.88,.76,.58),mask(srect(sc,vec2(.056,.082)),px));
+    float enso=abs(length(sc-vec2(0.,.005))-.032)-.0065;
+    silk=mix(silk,vec3(.14,.07,.06),mask(enso,px*1.5)*.75);
+    float rod=min(srect(sc-vec2(0.,.105),vec2(.082,.007)),srect(sc-vec2(0.,-.105),vec2(.082,.007)));
+    silk=mix(silk,vec3(.14,.07,.05),mask(rod,px));
+    c=mix(c,silk,mask(min(sbox_d,rod),px));
+  }
+  if(p.y>.35){
+    float fib=fb(p*48.);
+    vec3 rpaper=mix(vec3(.62,.36,.22),vec3(.92,.72,.48),.4+.25*exp(-abs(p.x+.08)*1.5)+.1*(fib-.5));
+    float slat=abs(fract(p.x*18.)-.5)/18.-.0065;
+    float midr=abs(p.y-.435)-.007;
+    vec3 ranma=mix(rpaper,cedar(p,1.),mask(min(slat,midr),px));
+    c=mix(c,ranma,mask(.37-p.y,px));
+  }
+  if(p.y>.48){
+    vec3 ceil_c=cedar(p,0.)*.75;
+    float raft=abs(fract(p.x*4.5+.5)-.5)/4.5-.012;
+    ceil_c=mix(ceil_c,cedar(p,1.)*.55,mask(raft,px));
+    c=mix(c,ceil_c,mask(.49-p.y,px));
+  }
+  float lintel=abs(p.y-.355)-.024;
+  float upper=abs(p.y-.492)-.018;
+  float sill=abs(p.y-.014)-.016;
+  float pil_l=max(abs(p.x+.53)-.032,p.y-.36);
+  float pil_r=max(abs(p.x-.37)-.032,p.y-.36);
+  float hbeam=min(min(lintel,upper),sill);
+  float vbeam=min(pil_l,pil_r);
+  c*=1.-.32*exp(-max(.331-p.y,0.)*28.)*step(p.y,.331);
+  c*=1.-.22*exp(-max(vbeam,0.)*36.);
+  c=mix(c,cedar(p,0.)*(1.05+.12*(1.-smoothstep(-.024,.024,p.y-.355))),mask(hbeam,px));
+  c=mix(c,cedar(p,1.)*(1.0+.18*exp(-abs(p.x+.42)*5.)),mask(vbeam,px));
+  vec2 lp=vec2(-.41,.245);
+  vec2 ld=p-lp;
+  float cord=max(abs(ld.x)-.003,max(ld.y-.09,-ld.y-.045));
+  float lbody=length(ld*vec2(1.22,.88))-.046;
+  float lcap=min(srect(ld-vec2(0.,.048),vec2(.022,.007)),srect(ld-vec2(0.,-.048),vec2(.022,.007)));
+  float tassel=max(abs(ld.x)-.004,max(ld.y+.052,-ld.y-.082));
+  c+=vec3(1.,.64,.28)*(.38*exp(-length(ld)*7.5)+.14*exp(-length(ld)*2.8));
+  c=mix(c,vec3(.12,.06,.05),mask(cord,px));
+  if(lbody<.01){
+    float rib=mask(abs(fract(ld.y*52.)-.5)/52.-.0018,.003);
+    vec3 lg=mix(vec3(1.,.90,.66),vec3(.92,.36,.16),clamp(length(ld*vec2(1.1,.85))*14.,0.,1.));
+    lg=mix(lg,vec3(.42,.15,.08),rib*.45);
+    c=mix(c,lg,mask(lbody,px));
+  }
+  c=mix(c,vec3(.14,.06,.05),mask(lcap,px));
+  c=mix(c,vec3(.78,.12,.16),mask(tassel,px));
+  return c;
 }
 "##
