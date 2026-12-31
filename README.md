@@ -49,8 +49,9 @@ title = "My Blog"
 logo_title = "My Blog"                  # optional; defaults to title
 description = "Notes and essays."
 author = "Your Name"
-address = "https://example.com"         # for canonical URLs, RSS, sitemap and robots.txt
+address = "https://example.com"         # for canonical URLs, subfolders, RSS, sitemap and robots.txt
 language = "en"
+favicon = "/favicon.svg"                # optional; auto-detected in static/ if omitted
 theme = "blood"                         # built-in preset, or a path like "theme.blood"
 source = "content"                      # default
 posts = "posts"                         # subfolder inside source; default
@@ -62,6 +63,7 @@ data = "data"                           # .yaml/.yml/.toml/.json converted for s
 posts_per_home = 5                      # default
 strict_media = true                     # fail on missing or external media; default
 strict_front_matter = true              # fail on unknown front-matter keys; default
+strict_links = true                     # fail on broken internal links or anchors; default
 fields = ["art", "scene"]               # extra allowed front-matter keys
 
 [greeting]
@@ -146,7 +148,8 @@ posts, pages, tags, categories, hashed CSS/JS asset URLs, partials, and parsed `
 JSON — and returns the files to write (or errors to stop the build):
 
 - `site.param(key)`, `site.partial(key)`, `site.partials_in(prefix)`
-- `site.script(name)`, `site.data_raw(name)`, `site.data_json(name)`, `site.url(path)`
+- `site.script(name)`, `site.data_raw(name)`, `site.data_json(name)`, `site.url(path)`, `site.base_path()`, `site.href(path)`
+- `press.rewrite_root_urls(html, base)`
 - `page.extra_str(key)`
 - `press.json_get`, `press.json_str`, `press.json_list`, `press.json_items`
 - `press.escape_html`, `press.escape_attr`, `press.json_text`, `press.url_encode`, `press.slugify`, `press.fill`

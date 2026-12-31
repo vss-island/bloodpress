@@ -115,3 +115,27 @@ test "syntax highlighting colours typed code blocks" {
     assert p.body.contains("<span class=\"code-keyword\">let</span>")
     assert p.body.contains("<span class=\"code-string\">&quot;&lt;b&gt;&quot;</span>")
 }
+
+test "shortcodes inside fenced or indented code blocks stay literal" {
+    let md = "```md\n{{< figure src=\"/missing.gif\" >}}\n```\n\n~~~md\n{{< custom \"x\" >}}\n~~~\n\n    {{< video src=\"/v.mp4\" >}}\n"
+    let p = post("title: A", md)?.page
+    assert !p.body.contains("bp-builtin")
+    assert !p.body.contains("bp-shortcode")
+    assert p.shortcodes.is_empty()
+    assert p.body.contains("missing.gif")
+    assert media(p.body).is_empty()
+}
+
+test "Windows CRLF line endings parse cleanly" {
+    let src = "---\r\ntitle: \"Win\"\r\ndate: 2026-01-02\r\nsummary: Hello\r\n---\r\n\r\nLine one.\r\n\r\nLine two.\r\n"
+    let p = parse_page("content/posts/win.md", src, true, [], true)?.page
+    assert p.title == "Win"
+    assert p.body.contains("<p>Line one.</p>")
+    assert p.body.contains("<p>Line two.</p>")
+}
+
+test "unsafe slug or url is rejected" {
+    assert problem("title: A\nslug: ../evil", "").contains("..")
+    let r = try parse_page("content/x.md", "---\ntitle: X\nurl: /a//b/\n---\nHi\n", false, [], true)
+    assert r is .Err(p) && p.message.contains("//")
+}

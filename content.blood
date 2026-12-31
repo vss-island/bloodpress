@@ -143,14 +143,74 @@ priv fn builtin_shortcode(tag: str) -> Option<str> {
     .None
 }
 
+/// Counts leading ASCII spaces on a line (returns count and whether a tab was hit within 4 columns).
+priv fn leading_spaces(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == ' ' { n += 1 }
+    n
+}
+
+/// Detects an opening fenced code block (` ``` ` or `~~~`), returning `(fence_char, fence_len)`.
+priv fn open_fence(line: str) -> (u8, u64) {
+    let sp = leading_spaces(line)
+    if sp > 3 || sp >= line.len() { return (0, 0) }
+    let ch = line.byte(sp)
+    if ch != '`' && ch != '~' { return (0, 0) }
+    let count: u64 = 0
+    while sp + count < line.len() && line.byte(sp + count) == ch { count += 1 }
+    if count < 3 { return (0, 0) }
+    // Backtick fence info strings cannot contain backticks (CommonMark spec).
+    if ch == '`' {
+        for i in (sp + count)..line.len() {
+            if line.byte(i) == '`' { return (0, 0) }
+        }
+    }
+    (ch, count)
+}
+
+/// Returns true if `line` closes a fenced code block started with `(fence_char, fence_len)`.
+priv fn closes_fence(line: str, fence_char: u8, fence_len: u64) -> bool {
+    let sp = leading_spaces(line)
+    if sp > 3 || sp >= line.len() || line.byte(sp) != fence_char { return false }
+    let count: u64 = 0
+    while sp + count < line.len() && line.byte(sp + count) == fence_char { count += 1 }
+    if count < fence_len { return false }
+    for i in (sp + count)..line.len() {
+        let c = line.byte(i)
+        if c != ' ' && c != '\t' { return false }
+    }
+    true
+}
+
 /// Converts Markdown body to HTML, expanding built-in shortcodes and preserving custom ones for themes.
+/// Lines inside fenced or indented code blocks are emitted verbatim.
 priv fn render_body(file: str, source: str) -> (str, Vec<press.Shortcode>) {
     let text = ""
     let blocks: Vec<str> = []
     let custom: Vec<press.Shortcode> = []
+    let fence_char: u8 = 0
+    let fence_len: u64 = 0
     for line in source.lines() {
+        if fence_char != 0 {
+            if closes_fence(line, fence_char, fence_len) {
+                fence_char = 0
+                fence_len = 0
+            }
+            text.push(line)
+            text.push("\n")
+            continue
+        }
+        let (fc, fl) = open_fence(line)
+        if fc != 0 {
+            fence_char = fc
+            fence_len = fl
+            text.push(line)
+            text.push("\n")
+            continue
+        }
+        let indented = leading_spaces(line) >= 4 || (line.len() > 0 && line.byte(0) == '\t')
         let trimmed = line.trim()
-        if trimmed.starts_with("{{<") && trimmed.ends_with(">}}") {
+        if !indented && trimmed.starts_with("{{<") && trimmed.ends_with(">}}") {
             match builtin_shortcode(trimmed) {
                 .Some(rendered) => {
                     text.push("<!--bp-builtin-${blocks.len()}-->\n")
@@ -201,14 +261,28 @@ priv fn page_slug(file: str) -> str {
     slugify(name)
 }
 
+priv fn find_closing_front_matter(src: str) -> Option<u64> {
+    let from: u64 = 3
+    loop {
+        let pos = src.find_from("\n---", from) ?? return .None
+        let after = pos + 4
+        if after == src.len() || src.byte(after) == '\n' {
+            return .Some(pos)
+        }
+        from = after
+    }
+    .None
+}
+
 /// Parses a single Markdown post or page.
 pub fn parse_page(file: str, source: str, is_post: bool, extra_keys: Vec<str>, strict_keys: bool) -> ParsedPage fails { Problem } {
-    if !source.starts_with("---\n") { fail Problem { message: "$file: it should start with ---" } }
-    let end = source.find_from("\n---", 3) catch {
-        NotFound {} => fail Problem { message: "$file: the front matter has no closing ---" },
+    let src = source.replace("\r\n", "\n").replace("\r", "\n")
+    if !src.starts_with("---\n") { fail Problem { message: "$file: it should start with ---" } }
+    let .Some(end) = find_closing_front_matter(src) else {
+        fail Problem { message: "$file: the front matter has no closing ---" }
     }
-    let head: str = source[4..end + 1]
-    let rest: str = source[end + 4..source.len()]
+    let head: str = src[4..end + 1]
+    let rest: str = src[end + 4..src.len()]
     let doc = parse_yaml(file, head)?
     let .Some(root) = doc.root_id() else { fail Problem { message: "$file: the front matter is empty" } }
     if strict_keys {
@@ -229,6 +303,9 @@ pub fn parse_page(file: str, source: str, is_post: bool, extra_keys: Vec<str>, s
         url.clone()
     } else {
         "$url/"
+    }
+    if path.contains("..") || path.contains("//") {
+        fail Problem { message: "$file: address \"$path\" can't contain \"..\" or \"//\"" }
     }
     let (body, shortcodes) = render_body(file, rest)
     let word_count = count_words(body)
@@ -338,7 +415,7 @@ priv fn push_yaml_json(doc: yaml.Doc, id: yaml.NodeId, mut out: std.bytes.Bytes)
 
 /// Converts a YAML data file to JSON for `site.data`.
 pub fn yaml_to_json(file: str, source: str) -> str fails { Problem } {
-    let doc = parse_yaml(file, source)?
+    let doc = parse_yaml(file, source.replace("\r\n", "\n").replace("\r", "\n"))?
     let .Some(root) = doc.root_id() else { return "null" }
     let out = std.bytes.Bytes.new()
     push_yaml_json(doc, root, mut out)
@@ -375,7 +452,7 @@ priv fn push_toml_json(v: toml.Value, mut out: std.bytes.Bytes) {
 
 /// Converts a TOML data file to JSON for `site.data`.
 pub fn toml_to_json(file: str, source: str) -> str fails { Problem } {
-    let doc = try { toml.parse(source)? } catch {
+    let doc = try { toml.parse(source.replace("\r\n", "\n").replace("\r", "\n"))? } catch {
         toml.Error { line, msg, .. } => fail Problem { message: "$file:$line: $msg" },
     }
     let out = std.bytes.Bytes.new()

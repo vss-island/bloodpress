@@ -50,6 +50,7 @@ pub struct Config {
     pub author: str
     pub address: str
     pub language: str
+    pub favicon: str
     pub posts_per_home: u64
     pub menu: Vec<MenuItem>
     pub greeting: Greeting
@@ -185,13 +186,108 @@ pub fn Site.data_json(s: Site, name: str) -> Option<std.json.Value> {
     (try std.json.Value.parse(raw)).ok()
 }
 
-/// Joins `site.config.address` with a site-relative path cleanly.
+/// Returns the subfolder path prefix of `site.config.address` (e.g. `"/blog"`), or `""`.
+pub fn Site.base_path(s: Site) -> str {
+    let addr = s.config.address.clone()
+    let scheme_end = if addr.starts_with("https://") { 8u64 } else if addr.starts_with("http://") { 7u64 } else { return "" }
+    let rest: str = addr[scheme_end..addr.len()].clone()
+    let .Ok(slash) = (try rest.find("/")) else { return "" }
+    let p: str = rest[slash..rest.len()].clone()
+    while p.ends_with("/") { p = p[0..p.len() - 1].clone() }
+    p
+}
+
+/// Prefixes a site-relative URL with `site.base_path()` for sites hosted in a subfolder.
+pub fn Site.href(s: Site, path: str) -> str {
+    if path.is_empty() || path.starts_with("http://") || path.starts_with("https://") || path.starts_with("mailto:") || path.starts_with("tel:") || path.starts_with("//") || path.starts_with("#") {
+        return path.clone()
+    }
+    let base = s.base_path()
+    if base.is_empty() || !path.starts_with("/") { return path.clone() }
+    if path == base || path.starts_with("$base/") { return path.clone() }
+    "$base$path"
+}
+
+/// Joins `site.config.address` with a site-relative path cleanly, avoiding double subfolder prefixes.
 pub fn Site.url(s: Site, path: str) -> str {
-    let base = s.config.address.clone()
-    while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
-    if path.is_empty() { return base }
-    if base.is_empty() { return path.clone() }
-    if path.starts_with("/") { "$base$path" } else { "$base/$path" }
+    let addr = s.config.address.clone()
+    while addr.ends_with("/") { addr = addr[0..addr.len() - 1].clone() }
+    if path.is_empty() { return addr }
+    if addr.is_empty() { return path.clone() }
+    let base = s.base_path()
+    let rel = if !base.is_empty() && path.starts_with("$base/") {
+        path[base.len()..path.len()].clone()
+    } else if !base.is_empty() && path == base {
+        "/"
+    } else {
+        path.clone()
+    }
+    if rel.starts_with("/") { "$addr$rel" } else { "$addr/$rel" }
+}
+
+priv fn should_prefix_url(url: str, base: str) -> bool {
+    if !url.starts_with("/") || url.starts_with("//") { return false }
+    if url == base || url.starts_with("$base/") { return false }
+    true
+}
+
+/// Rewrites root-relative `href="/..."` and `src="/..."` attributes inside HTML tags
+/// (skipping `<code>` and `<pre>` contents) to include `base` (e.g. `"/blog"`).
+pub fn rewrite_root_urls(html_text: str, base: str) -> str {
+    if base.is_empty() { return html_text.clone() }
+    let out = ""
+    let i: u64 = 0
+    let code_depth: u64 = 0
+    while i < html_text.len() {
+        let lt = html_text.find_from("<", i) ?? html_text.len()
+        out.push(html_text[i..lt])
+        if lt == html_text.len() { break }
+        let gt = html_text.find_from(">", lt) ?? html_text.len()
+        if gt == html_text.len() {
+            out.push(html_text[lt..html_text.len()])
+            break
+        }
+        let tag: str = html_text[lt..gt + 1].clone()
+        if tag.starts_with("<code") || tag.starts_with("<pre") {
+            code_depth += 1
+            out.push(tag)
+            i = gt + 1
+            continue
+        }
+        if tag.starts_with("</code") || tag.starts_with("</pre") {
+            if code_depth > 0 { code_depth -= 1 }
+            out.push(tag)
+            i = gt + 1
+            continue
+        }
+        if code_depth > 0 && !tag.starts_with("<a ") && !tag.starts_with("<img ") {
+            out.push(tag)
+            i = gt + 1
+            continue
+        }
+        let rewritten = tag.clone()
+        for attr in ["href=\"", "src=\""] {
+            let pos: u64 = 0
+            let next = ""
+            while pos < rewritten.len() {
+                let found = rewritten.find_from(attr, pos) ?? rewritten.len()
+                next.push(rewritten[pos..found])
+                if found == rewritten.len() { break }
+                let val_start = found + attr.len()
+                let val_end = rewritten.find_from("\"", val_start) ?? rewritten.len()
+                let val: str = rewritten[val_start..val_end].clone()
+                next.push(attr)
+                if should_prefix_url(val, base) { next.push(base) }
+                next.push(val)
+                if val_end < rewritten.len() { next.push("\"") }
+                pos = if val_end < rewritten.len() { val_end + 1 } else { val_end }
+            }
+            rewritten = next
+        }
+        out.push(rewritten)
+        i = gt + 1
+    }
+    out
 }
 
 /// Looks up an extra front-matter value on a page (such as `"art"`, `"scene"`, or custom `fields`).
@@ -250,9 +346,23 @@ pub fn url_encode(s: str) -> str {
     out
 }
 
-/// Converts a label into an address segment: `"Go fast"` -> `"go-fast"`.
+/// Converts a label into a URL-safe slug: `"Go fast"` -> `"go-fast"`, `"C/C++"` -> `"c-c"`.
 pub fn slugify(name: str) -> str {
-    std.text.ascii_lower_str(name.trim()).replace(" ", "-")
+    let lower = std.text.ascii_lower_str(name.trim())
+    let out = std.bytes.Bytes.with_capacity(lower.len())
+    let dash = false
+    for i in 0..lower.len() {
+        let c = lower.byte(i)
+        let keep = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 128
+        if keep {
+            if dash && !out.is_empty() { out.push_byte('-') }
+            dash = false
+            out.push_byte(c)
+        } else {
+            dash = true
+        }
+    }
+    (try out.to_str()).unwrap_or("")
 }
 
 /// Replaces each `{{key}}` in `template` in a single pass so substituted text is never re-scanned.

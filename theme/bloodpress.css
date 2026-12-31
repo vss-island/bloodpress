@@ -2,8 +2,8 @@
 /* Default theme. Color tokens come from OKLab shades prepended by Bloodpress. */
 :root {
     color-scheme: light dark;
-    --max-width: 1040px;
-    --read-width: 720px;
+    --max-width: 780px;
+    --read-width: 780px;
     --radius: 10px;
     --font-display: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     --font-body: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;

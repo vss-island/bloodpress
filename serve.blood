@@ -16,12 +16,12 @@ priv fn state_of(b: Built) -> str needs { std.sys.Fs } fails { std.sys.IoError }
     "${h.finish()}"
 }
 
-priv fn watcher(now: str) -> str {
-    "<script>setInterval(async()=>{if(document.hidden)return;try{const r=await fetch('$STATE');if(r.ok&&await r.text()!=='$now')location.reload()}catch{}},1000)</script>"
+priv fn watcher(state_url: str, now: str) -> str {
+    "<script>setInterval(async()=>{if(document.hidden)return;try{const r=await fetch('$state_url');if(r.ok&&await r.text()!=='$now')location.reload()}catch{}},1000)</script>"
 }
 
-priv fn plain_page(title: str, text: str, now: str) -> str {
-    "<!DOCTYPE html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>$title</title><style>body{background:#18070a;color:#fcece9;font:17px/1.6 system-ui;margin:0;padding:8vw}pre{white-space:pre-wrap;font:15px/1.65 ui-monospace,monospace}a{color:#c9f5ff}</style><h1>$title</h1><pre>${html.escape_text(text)}</pre><a href=\"/\">Home page</a>${watcher(now)}"
+priv fn plain_page(title: str, text: str, state_url: str, now: str) -> str {
+    "<!DOCTYPE html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>$title</title><style>body{background:#18070a;color:#fcece9;font:17px/1.6 system-ui;margin:0;padding:8vw}pre{white-space:pre-wrap;font:15px/1.65 ui-monospace,monospace}a{color:#c9f5ff}</style><h1>$title</h1><pre>${html.escape_text(text)}</pre><a href=\"/\">Home page</a>${watcher(state_url, now)}"
 }
 
 priv fn kind_of(path: str) -> str {
@@ -52,10 +52,10 @@ priv fn decode_path(s: str) -> str {
 
 priv fn broken(path: str, message: str) -> Answer {
     let now = "${std.hash.xxh64(std.bytes.of_str(message), 1)}"
-    if path == STATE {
+    if path == STATE || path.ends_with(STATE) {
         Answer { status: 200, kind: "text/plain", body: std.bytes.of_str(now) }
     } else {
-        Answer { status: 500, kind: kind_of(".html"), body: std.bytes.of_str(plain_page("Something needs a fix", message, now)) }
+        Answer { status: 500, kind: kind_of(".html"), body: std.bytes.of_str(plain_page("Something needs a fix", message, STATE, now)) }
     }
 }
 
@@ -63,12 +63,20 @@ priv fn answer(dir: str, path: str, include_drafts: bool) -> Answer needs { std.
     try {
         let b = build(dir, "", include_drafts)?
         let now = state_of(b)?
-        if path == STATE {
+        let state_url = "${b.base_path}$STATE"
+        if path == STATE || path == state_url {
             return Answer { status: 200, kind: "text/plain", body: std.bytes.of_str(now) }
         }
-        let want = decode_path(path[1..path.len()].clone())
+        let local_path = if !b.base_path.is_empty() && path.starts_with("${b.base_path}/") {
+            path[b.base_path.len()..path.len()].clone()
+        } else if !b.base_path.is_empty() && path == b.base_path {
+            "/"
+        } else {
+            path.clone()
+        }
+        let want = decode_path(local_path[1..local_path.len()].clone())
         if want.contains("..") {
-            return Answer { status: 404, kind: kind_of(".html"), body: std.bytes.of_str(plain_page("There is no page here", path, now)) }
+            return Answer { status: 404, kind: kind_of(".html"), body: std.bytes.of_str(plain_page("There is no page here", path, state_url, now)) }
         }
         let candidates: Vec<str> = if want.is_empty() || want.ends_with("/") {
             ["${want}index.html"]
@@ -81,7 +89,7 @@ priv fn answer(dir: str, path: str, include_drafts: bool) -> Answer needs { std.
                 if !name.ends_with(".html") {
                     return Answer { status: 200, kind: kind_of(name), body: std.bytes.of_str(f.text) }
                 }
-                return Answer { status: 200, kind: kind_of(".html"), body: std.bytes.of_str("${f.text}${watcher(now)}") }
+                return Answer { status: 200, kind: kind_of(".html"), body: std.bytes.of_str("${f.text}${watcher(state_url, now)}") }
             }
             for sf in b.static_files {
                 if sf.path == name {
@@ -89,7 +97,7 @@ priv fn answer(dir: str, path: str, include_drafts: bool) -> Answer needs { std.
                 }
             }
         }
-        Answer { status: 404, kind: kind_of(".html"), body: std.bytes.of_str(plain_page("There is no page here", path, now)) }
+        Answer { status: 404, kind: kind_of(".html"), body: std.bytes.of_str(plain_page("There is no page here", path, state_url, now)) }
     } catch {
         Problem { message } => broken(path, message),
         std.sys.IoError { path: file, kind, .. } => broken(path, "$file: $kind"),

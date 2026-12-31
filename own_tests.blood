@@ -9,6 +9,7 @@ priv fn sample_site() -> press.Site {
             author: "Tester"
             address: "https://example.test"
             language: "en"
+            favicon: ""
             posts_per_home: 5
             menu: [press.MenuItem { label: "About", url: "/about/", icon: "" }]
             greeting: press.Greeting { title: "Hi", body: "Welcome" }

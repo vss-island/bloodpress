@@ -10,6 +10,7 @@ pub struct StaticFile {
 /// A built site ready to be written to disk or served over HTTP.
 pub struct Built {
     pub out: str
+    pub base_path: str
     pub files: Vec<press.File>
     pub static_files: Vec<StaticFile>
     pub pages: u64
@@ -119,22 +120,162 @@ priv fn newest_first(a: press.Page, b: press.Page) -> Ordering {
     }
 }
 
-priv fn build_terms(posts: Vec<press.Page>, tags: bool) -> Vec<press.Term> {
+priv fn build_terms(posts: Vec<press.Page>, tags: bool) -> Vec<press.Term> fails { Problem } {
+    let label = if tags { "tag" } else { "category" }
+    let names_by_slug: std.OrderedMap<str, str> = std.OrderedMap.new()
     let grouped: std.OrderedMap<str, Vec<u64>> = std.OrderedMap.new()
     for i in 0..posts.len() {
         let items = if tags { posts[i].tags.clone() } else { posts[i].categories.clone() }
         for term in items {
-            let list = grouped.get_cloned(term) ?? []
-            list.push(i)
-            grouped.insert(term.clone(), list)
+            let slug = slugify(term)
+            if slug.is_empty() {
+                fail Problem { message: "${posts[i].source_file}: $label \"$term\" has no letters or digits for its URL" }
+            }
+            if !names_by_slug.contains(slug) {
+                names_by_slug.insert(slug.clone(), term.clone())
+            }
+            let list = grouped.get_cloned(slug) ?? []
+            if !list.contains(i) {
+                list.push(i)
+            }
+            grouped.insert(slug, list)
         }
     }
     let out: Vec<press.Term> = []
-    for name in grouped.keys() {
-        let indices = grouped.get_cloned(name) ?? []
-        out.push(press.Term { name: name.clone(), slug: slugify(name), posts: indices })
+    for slug in grouped.keys() {
+        let display = names_by_slug.get_cloned(slug) ?? slug.clone()
+        let indices = grouped.get_cloned(slug) ?? []
+        out.push(press.Term { name: display, slug: slug.clone(), posts: indices })
     }
     out
+}
+
+priv fn extract_hrefs(html_text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let pos: u64 = 0
+    while pos < html_text.len() {
+        let a_pos = html_text.find_from("<a ", pos) ?? break
+        let gt = html_text.find_from(">", a_pos) ?? break
+        let tag: str = html_text[a_pos..gt].clone()
+        if (try tag.find("href=\"")) is .Ok(h) {
+            let start = h + 6
+            if (try tag.find_from("\"", start)) is .Ok(end) {
+                out.push(tag[start..end].clone())
+            }
+        }
+        pos = gt + 1
+    }
+    out
+}
+
+priv fn resolve_href(from_route: str, raw_href: str, base_path: str) -> Option<(str, str)> {
+    let href = raw_href.trim()
+    if href.is_empty()
+        || href.starts_with("http://")
+        || href.starts_with("https://")
+        || href.starts_with("mailto:")
+        || href.starts_with("tel:")
+        || href.starts_with("javascript:")
+        || href.starts_with("data:")
+        || href.starts_with("//") {
+        return .None
+    }
+    let frag = ""
+    let path_part = href.clone()
+    if (try path_part.find("#")) is .Ok(hash_at) {
+        frag = path_part[hash_at + 1..path_part.len()].clone()
+        path_part = path_part[0..hash_at].clone()
+    }
+    if (try path_part.find("?")) is .Ok(q_at) {
+        path_part = path_part[0..q_at].clone()
+    }
+    if path_part.is_empty() {
+        let clean_from = from_route.clone()
+        while clean_from.starts_with("/") { clean_from = clean_from[1..clean_from.len()].clone() }
+        return .Some((clean_from, frag))
+    }
+    let resolved = if path_part.starts_with("/") {
+        let stripped = if !base_path.is_empty() && path_part.starts_with("$base_path/") {
+            path_part[base_path.len()..path_part.len()].clone()
+        } else if !base_path.is_empty() && path_part == base_path {
+            "/"
+        } else {
+            path_part.clone()
+        }
+        std.path.normalize(stripped)
+    } else {
+        let base_dir = if from_route.ends_with("/") {
+            from_route.clone()
+        } else {
+            let d = folder(from_route)
+            if d.is_empty() { "/" } else { "/$d/" }
+        }
+        std.path.normalize("$base_dir$path_part")
+    }
+    while resolved.starts_with("/") { resolved = resolved[1..resolved.len()].clone() }
+    .Some((resolved, frag))
+}
+
+priv fn target_file(valid: Set<str>, target: str) -> Option<str> {
+    if target.is_empty() {
+        if valid.contains("index.html") { return .Some("index.html") }
+        return .None
+    }
+    let trimmed = target.clone()
+    while trimmed.ends_with("/") { trimmed = trimmed[0..trimmed.len() - 1].clone() }
+    if valid.contains(trimmed) { return .Some(trimmed) }
+    if !trimmed.is_empty() && valid.contains("$trimmed/index.html") { return .Some("$trimmed/index.html") }
+    if !trimmed.is_empty() && valid.contains("$trimmed.html") { return .Some("$trimmed.html") }
+    if trimmed.is_empty() && valid.contains("index.html") { return .Some("index.html") }
+    .None
+}
+
+priv fn check_links(site: press.Site, files: Vec<press.File>, static_files: Vec<StaticFile>) fails { Problem } {
+    let valid: Set<str> = Set.new()
+    let html_by_file: Map<str, str> = Map.new()
+    for f in files {
+        let _ = valid.insert(f.path.clone())
+        if f.path.ends_with(".html") {
+            html_by_file.insert(f.path.clone(), f.text.clone())
+        }
+    }
+    for sf in static_files {
+        let _ = valid.insert(sf.path.clone())
+    }
+    let base_path = site.base_path()
+    let errors: Vec<str> = []
+    let all_pages: Vec<press.Page> = []
+    for p in site.posts { all_pages.push(p.clone()) }
+    for p in site.pages { all_pages.push(p.clone()) }
+    for p in all_pages {
+        let content = "${p.intro}${p.cover}${p.body}"
+        for raw_href in extract_hrefs(content) {
+            let .Some((target, frag)) = resolve_href(p.path, raw_href, base_path) else { continue }
+            let .Some(found) = target_file(valid, target) else {
+                errors.push("${p.source_file}: broken link \"$raw_href\"")
+                continue
+            }
+            if !frag.is_empty() && frag != "top" && found.ends_with(".html") {
+                if html_by_file.lookup(found) is .Some(doc) {
+                    if !doc.contains("id=\"$frag\"") && !doc.contains("id='$frag'") {
+                        errors.push("${p.source_file}: broken anchor \"$raw_href\"")
+                    }
+                }
+            }
+        }
+    }
+    if !errors.is_empty() {
+        fail Problem { message: std.text.join(errors, "\n") }
+    }
+}
+
+priv fn detect_favicon(static_dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    for candidate in ["favicon.svg", "favicon.ico", "favicon.png", "icons/favicon.svg", "icons/favicon.ico"] {
+        if std.sys.Fs.exists("$static_dir/$candidate")? {
+            return "/$candidate"
+        }
+    }
+    ""
 }
 
 priv fn under(path: str, base: str) -> bool {
@@ -189,14 +330,33 @@ pub fn build(dir: str, to: str = "", include_drafts: bool = false) -> Built need
     let data_dir = std.path.normalize(std.path.join(dir, cfg.data_dir))
     let out = std.path.normalize(if to.is_empty() { std.path.join(dir, cfg.out) } else { to.clone() })
     let norm_dir = std.path.normalize(dir)
-    if out == norm_dir || under(out, source) || under(source, out) {
-        fail Problem { message: "The site can't go to \"$out\". It needs a folder of its own, outside of ${cfg.source}" }
+    if out == norm_dir || under(norm_dir, out) {
+        fail Problem { message: "The site can't go to \"$out\". It needs a folder of its own, outside of the project" }
+    }
+    let input_dirs = [
+        (cfg.source.clone(), source.clone()),
+        (cfg.static_dir.clone(), static_dir.clone()),
+        (cfg.assets_dir.clone(), assets_dir.clone()),
+        (cfg.partials_dir.clone(), partials_dir.clone()),
+        (cfg.data_dir.clone(), data_dir.clone()),
+    ]
+    for (label, folder_path) in input_dirs {
+        if under(out, folder_path) || under(folder_path, out) {
+            fail Problem { message: "The site can't go to \"$out\". It needs a folder of its own, outside of $label" }
+        }
+    }
+    if !cfg.theme_file.is_empty() {
+        let theme_full = std.path.normalize(std.path.join(dir, cfg.theme_file))
+        if under(theme_full, out) {
+            fail Problem { message: "The site can't go to \"$out\". It needs a folder of its own, outside of ${cfg.theme_file}" }
+        }
     }
 
     let today_days = std.time.wall_ns() / 86_400_000_000_000
     let today_civil = std.time.civil_from_days(today_days)
     let today_str = press.iso_date(press.Date { year: today_civil.year, month: today_civil.month.to_u64(), day: today_civil.day.to_u64() })
 
+    let seen_routes: Map<str, str> = Map.new()
     let posts: Vec<press.Page> = []
     for name in names(posts_dir, ".md")? {
         let rel = "${cfg.source}/${cfg.posts}/$name"
@@ -204,6 +364,10 @@ pub fn build(dir: str, to: str = "", include_drafts: bool = false) -> Built need
         if !parsed.hidden && cfg.strict_media { check_media(static_dir, rel, parsed.page)? }
         let later = parsed.page.date is .Some(d) && press.days_from_date(d) > today_days
         if (!parsed.hidden || include_drafts) && (!later || include_drafts) {
+            if seen_routes.lookup(parsed.page.path) is .Some(other) {
+                fail Problem { message: "$rel and $other would both write to ${parsed.page.path}. Give one of them a different slug or url" }
+            }
+            seen_routes.insert(parsed.page.path.clone(), rel.clone())
             posts.push(parsed.page)
         }
     }
@@ -215,12 +379,20 @@ pub fn build(dir: str, to: str = "", include_drafts: bool = false) -> Built need
         let parsed = parse_page(rel, read_text("$source/$name", rel)?, false, cfg.fields, cfg.strict_front_matter)?
         if parsed.hidden && !include_drafts { continue }
         if cfg.strict_media { check_media(static_dir, rel, parsed.page)? }
+        if seen_routes.lookup(parsed.page.path) is .Some(other) {
+            fail Problem { message: "$rel and $other would both write to ${parsed.page.path}. Give one of them a different slug or url" }
+        }
+        seen_routes.insert(parsed.page.path.clone(), rel.clone())
         pages.push(parsed.page)
     }
     pages.sort_by { a, b => a.path.cmp(b.path) }
 
-    let tags = build_terms(posts, true)
-    let categories = build_terms(posts, false)
+    let tags = build_terms(posts, true)?
+    let categories = build_terms(posts, false)?
+
+    if cfg.favicon.is_empty() && std.sys.Fs.exists(static_dir)? {
+        cfg.favicon = detect_favicon(static_dir)?
+    }
 
     let files: Vec<press.File> = []
     let assets = read_custom_assets(assets_dir, mut files)?
@@ -263,18 +435,41 @@ pub fn build(dir: str, to: str = "", include_drafts: bool = false) -> Built need
     }
 
     let page_count: u64 = 0
+    let emitted: Set<str> = Set.new()
+    for f in files { let _ = emitted.insert(f.path.clone()) }
     for f in rendered.files {
         if !safe_rel_path(f.path) {
             fail Problem { message: "theme returned an invalid output path: \"${f.path}\"" }
         }
+        if !emitted.insert(f.path.clone()) {
+            fail Problem { message: "duplicate output file \"${f.path}\"" }
+        }
         if f.path.ends_with(".html") && f.path != "404.html" { page_count += 1 }
         files.push(f.clone())
     }
-    Built { out, files, static_files, pages: page_count }
+    if cfg.strict_links {
+        check_links(site, files, static_files)?
+    }
+    let base_path = site.base_path()
+    Built { out, base_path, files, static_files, pages: page_count }
 }
 
-/// Writes a built site to disk.
+priv fn clear_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(dir)? { return () }
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name == ".git" { continue }
+        let full = "$dir/${entry.name}"
+        if entry.kind is .Dir {
+            std.sys.Fs.remove_tree(full)?
+        } else {
+            std.sys.Fs.remove(full)?
+        }
+    }
+}
+
+/// Writes a built site to disk, clearing stale files from previous builds (preserving `.git`).
 pub fn write(b: Built) needs { std.sys.Fs } fails { std.sys.IoError } {
+    clear_dir(b.out)?
     let made: Set<str> = Set.new()
     for f in b.files {
         let dir = folder(f.path)

@@ -54,6 +54,7 @@ pub struct Config {
     pub author: str
     pub address: str
     pub language: str
+    pub favicon: str
     pub posts_per_home: u64
     pub menu: Vec<MenuItem>
     pub greeting: Greeting
@@ -189,13 +190,108 @@ pub fn Site.data_json(s: Site, name: str) -> Option<std.json.Value> {
     (try std.json.Value.parse(raw)).ok()
 }
 
-/// Joins `site.config.address` with a site-relative path cleanly.
+/// Returns the subfolder path prefix of `site.config.address` (e.g. `"/blog"`), or `""`.
+pub fn Site.base_path(s: Site) -> str {
+    let addr = s.config.address.clone()
+    let scheme_end = if addr.starts_with("https://") { 8u64 } else if addr.starts_with("http://") { 7u64 } else { return "" }
+    let rest: str = addr[scheme_end..addr.len()].clone()
+    let .Ok(slash) = (try rest.find("/")) else { return "" }
+    let p: str = rest[slash..rest.len()].clone()
+    while p.ends_with("/") { p = p[0..p.len() - 1].clone() }
+    p
+}
+
+/// Prefixes a site-relative URL with `site.base_path()` for sites hosted in a subfolder.
+pub fn Site.href(s: Site, path: str) -> str {
+    if path.is_empty() || path.starts_with("http://") || path.starts_with("https://") || path.starts_with("mailto:") || path.starts_with("tel:") || path.starts_with("//") || path.starts_with("#") {
+        return path.clone()
+    }
+    let base = s.base_path()
+    if base.is_empty() || !path.starts_with("/") { return path.clone() }
+    if path == base || path.starts_with("$base/") { return path.clone() }
+    "$base$path"
+}
+
+/// Joins `site.config.address` with a site-relative path cleanly, avoiding double subfolder prefixes.
 pub fn Site.url(s: Site, path: str) -> str {
-    let base = s.config.address.clone()
-    while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
-    if path.is_empty() { return base }
-    if base.is_empty() { return path.clone() }
-    if path.starts_with("/") { "$base$path" } else { "$base/$path" }
+    let addr = s.config.address.clone()
+    while addr.ends_with("/") { addr = addr[0..addr.len() - 1].clone() }
+    if path.is_empty() { return addr }
+    if addr.is_empty() { return path.clone() }
+    let base = s.base_path()
+    let rel = if !base.is_empty() && path.starts_with("$base/") {
+        path[base.len()..path.len()].clone()
+    } else if !base.is_empty() && path == base {
+        "/"
+    } else {
+        path.clone()
+    }
+    if rel.starts_with("/") { "$addr$rel" } else { "$addr/$rel" }
+}
+
+priv fn should_prefix_url(url: str, base: str) -> bool {
+    if !url.starts_with("/") || url.starts_with("//") { return false }
+    if url == base || url.starts_with("$base/") { return false }
+    true
+}
+
+/// Rewrites root-relative `href="/..."` and `src="/..."` attributes inside HTML tags
+/// (skipping `<code>` and `<pre>` contents) to include `base` (e.g. `"/blog"`).
+pub fn rewrite_root_urls(html_text: str, base: str) -> str {
+    if base.is_empty() { return html_text.clone() }
+    let out = ""
+    let i: u64 = 0
+    let code_depth: u64 = 0
+    while i < html_text.len() {
+        let lt = html_text.find_from("<", i) ?? html_text.len()
+        out.push(html_text[i..lt])
+        if lt == html_text.len() { break }
+        let gt = html_text.find_from(">", lt) ?? html_text.len()
+        if gt == html_text.len() {
+            out.push(html_text[lt..html_text.len()])
+            break
+        }
+        let tag: str = html_text[lt..gt + 1].clone()
+        if tag.starts_with("<code") || tag.starts_with("<pre") {
+            code_depth += 1
+            out.push(tag)
+            i = gt + 1
+            continue
+        }
+        if tag.starts_with("</code") || tag.starts_with("</pre") {
+            if code_depth > 0 { code_depth -= 1 }
+            out.push(tag)
+            i = gt + 1
+            continue
+        }
+        if code_depth > 0 && !tag.starts_with("<a ") && !tag.starts_with("<img ") {
+            out.push(tag)
+            i = gt + 1
+            continue
+        }
+        let rewritten = tag.clone()
+        for attr in ["href=\"", "src=\""] {
+            let pos: u64 = 0
+            let next = ""
+            while pos < rewritten.len() {
+                let found = rewritten.find_from(attr, pos) ?? rewritten.len()
+                next.push(rewritten[pos..found])
+                if found == rewritten.len() { break }
+                let val_start = found + attr.len()
+                let val_end = rewritten.find_from("\"", val_start) ?? rewritten.len()
+                let val: str = rewritten[val_start..val_end].clone()
+                next.push(attr)
+                if should_prefix_url(val, base) { next.push(base) }
+                next.push(val)
+                if val_end < rewritten.len() { next.push("\"") }
+                pos = if val_end < rewritten.len() { val_end + 1 } else { val_end }
+            }
+            rewritten = next
+        }
+        out.push(rewritten)
+        i = gt + 1
+    }
+    out
 }
 
 /// Looks up an extra front-matter value on a page (such as `"art"`, `"scene"`, or custom `fields`).
@@ -254,9 +350,23 @@ pub fn url_encode(s: str) -> str {
     out
 }
 
-/// Converts a label into an address segment: `"Go fast"` -> `"go-fast"`.
+/// Converts a label into a URL-safe slug: `"Go fast"` -> `"go-fast"`, `"C/C++"` -> `"c-c"`.
 pub fn slugify(name: str) -> str {
-    std.text.ascii_lower_str(name.trim()).replace(" ", "-")
+    let lower = std.text.ascii_lower_str(name.trim())
+    let out = std.bytes.Bytes.with_capacity(lower.len())
+    let dash = false
+    for i in 0..lower.len() {
+        let c = lower.byte(i)
+        let keep = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 128
+        if keep {
+            if dash && !out.is_empty() { out.push_byte('-') }
+            dash = false
+            out.push_byte(c)
+        } else {
+            dash = true
+        }
+    }
+    (try out.to_str()).unwrap_or("")
 }
 
 /// Replaces each `{{key}}` in `template` in a single pass so substituted text is never re-scanned.
@@ -818,15 +928,29 @@ priv fn post_meta(p: Page) -> str {
     }
 }
 
-priv fn post_card(p: Page) -> str {
+priv fn post_card(site: Site, p: Page) -> str {
     let summary = if p.summary.is_empty() { "" } else { "<p>${escape_html(p.summary)}</p>" }
     """
     <article class="bp-post-card">
-      <h3><a href="${escape_attr(p.path)}">${escape_html(p.title)}</a></h3>
+      <h3><a href="${escape_attr(site.href(p.path))}">${escape_html(p.title)}</a></h3>
       $summary
       <div class="bp-meta">${post_meta(p)}</div>
     </article>
     """
+}
+
+priv fn favicon_tag(site: Site) -> str {
+    if site.config.favicon.is_empty() { return "" }
+    let href = escape_attr(site.href(site.config.favicon))
+    let lower = std.text.ascii_lower_str(site.config.favicon)
+    let kind = if lower.ends_with(".svg") {
+        " type=\"image/svg+xml\""
+    } else if lower.ends_with(".png") {
+        " type=\"image/png\""
+    } else {
+        ""
+    }
+    "<link rel=\"icon\"$kind href=\"$href\">\n"
 }
 
 priv fn default_header(site: Site, path: str) -> str {
@@ -835,13 +959,13 @@ priv fn default_header(site: Site, path: str) -> str {
     for item in site.config.menu {
         let current = if item.url == path { " aria-current=\"page\"" } else { "" }
         let icon = if item.icon.is_empty() { "" } else { site.partial(item.icon) ?? "" }
-        menu.push("<li><a href=\"${escape_attr(item.url)}\"$current>$icon<span>${escape_html(item.label)}</span></a></li>")
+        menu.push("<li><a href=\"${escape_attr(site.href(item.url))}\"$current>$icon<span>${escape_html(item.label)}</span></a></li>")
     }
     """
     <header class="bp-header">
       <nav class="bp-nav" aria-label="Main">
         <div class="bp-brand-wrap">
-          <a class="bp-brand" href="/">${escape_html(brand)}</a>
+          <a class="bp-brand" href="${escape_attr(site.href("/"))}">${escape_html(brand)}</a>
           <button id="theme-toggle" class="bp-theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle theme">
             <svg class="moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             <svg class="sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
@@ -857,7 +981,7 @@ priv fn default_footer(site: Site) -> str {
     let title = escape_html(site.config.title)
     """
     <footer class="bp-footer">
-      <span>&copy; ${site.year} <a href="/">$title</a></span>
+      <span>&copy; ${site.year} <a href="${escape_attr(site.href("/"))}">$title</a></span>
       <span>&middot;</span>
       <span>Built with <a href="https://github.com/vss-island/bloodpress" rel="noopener" target="_blank">Bloodpress</a></span>
     </footer>
@@ -893,15 +1017,16 @@ priv fn wrap(t: Theme, site: Site, css_path: str, js_path: str, title: str, desc
     let safe_desc = escape_attr(description)
     let permalink = escape_attr(site.url(path))
     let lang = if site.config.language.is_empty() { "en" } else { escape_attr(site.config.language) }
-    let custom_css = if site.assets.stylesheet.is_empty() { "" } else { "<link rel=\"stylesheet\" href=\"${escape_attr(site.assets.stylesheet)}\">\n" }
+    let custom_css = if site.assets.stylesheet.is_empty() { "" } else { "<link rel=\"stylesheet\" href=\"${escape_attr(site.href(site.assets.stylesheet))}\">\n" }
     let custom_js = ""
     for e in site.assets.scripts {
-        custom_js.push("<script defer src=\"${escape_attr(e.value)}\"></script>\n")
+        custom_js.push("<script defer src=\"${escape_attr(site.href(e.value))}\"></script>\n")
     }
     let header = if t.header_html.is_empty() { default_header(site, path) } else { t.header_html.clone() }
     let footer = if t.footer_html.is_empty() { default_footer(site) } else { t.footer_html.clone() }
     let canonical = if site.config.address.is_empty() { "" } else { "<link rel=\"canonical\" href=\"$permalink\">\n" }
     let og_url = if site.config.address.is_empty() { "" } else { "<meta property=\"og:url\" content=\"$permalink\">\n" }
+    let icon_html = favicon_tag(site)
     """
     <!DOCTYPE html>
     <html lang="$lang" data-theme="auto">
@@ -911,8 +1036,8 @@ priv fn wrap(t: Theme, site: Site, css_path: str, js_path: str, title: str, desc
     <meta name="robots" content="index, follow">
     <title>$full_title</title>
     <meta name="description" content="$safe_desc">
-    $canonical$feed_html<script>try{const p=localStorage.getItem("pref-theme");if(p==="dark"||p==="light")document.documentElement.dataset.theme=p;else if(matchMedia("(prefers-color-scheme:dark)").matches)document.documentElement.dataset.theme="dark";else document.documentElement.dataset.theme="light"}catch{}</script>
-    <link rel="stylesheet" href="/$css_path">
+    $canonical$icon_html$feed_html<script>try{const p=localStorage.getItem("pref-theme");if(p==="dark"||p==="light")document.documentElement.dataset.theme=p;else if(matchMedia("(prefers-color-scheme:dark)").matches)document.documentElement.dataset.theme="dark";else document.documentElement.dataset.theme="light"}catch{}</script>
+    <link rel="stylesheet" href="${escape_attr(site.href("/$css_path"))}">
     $custom_css<meta property="og:site_name" content="$safe_site">
     <meta property="og:title" content="$safe_title">
     <meta property="og:description" content="$safe_desc">
@@ -930,7 +1055,7 @@ priv fn wrap(t: Theme, site: Site, css_path: str, js_path: str, title: str, desc
     </main>
     $footer
     <a href="#top" id="top-link" class="bp-top-link hidden" aria-label="Back to top" title="Back to top">&uarr;</a>
-    <script defer src="/$js_path"></script>
+    <script defer src="${escape_attr(site.href("/$js_path"))}"></script>
     $custom_js</body>
     </html>
     """
@@ -959,10 +1084,11 @@ priv fn post_meta_head(site: Site, p: Page) -> str {
 }
 
 priv fn render_single(t: Theme, site: Site, css_path: str, js_path: str, p: Page, newer: Option<Page>, older: Option<Page>) -> str {
+    let base = site.base_path()
     let lead = if p.is_post && !p.description.is_empty() {
         "<p class=\"bp-lead\">${escape_html(p.description)}</p>"
     } else if !p.intro.is_empty() {
-        "<div class=\"bp-lead\">${p.intro}</div>"
+        "<div class=\"bp-lead\">${rewrite_root_urls(p.intro, base)}</div>"
     } else {
         ""
     }
@@ -971,19 +1097,21 @@ priv fn render_single(t: Theme, site: Site, css_path: str, js_path: str, p: Page
     if !p.tags.is_empty() {
         tags = "<ul class=\"bp-tags\">"
         for tag in p.tags {
-            tags.push("<li><a href=\"/tags/${slugify(tag)}/\">${escape_html(tag)}</a></li>")
+            tags.push("<li><a href=\"${escape_attr(site.href("/tags/${slugify(tag)}/"))}\">${escape_html(tag)}</a></li>")
         }
         tags.push("</ul>")
     }
     let nav = ""
     if newer is .Some(n) {
-        nav.push("<a href=\"${escape_attr(n.path)}\"><span class=\"bp-nav-label\">&larr; Newer post</span><span class=\"bp-nav-name\">${escape_html(n.title)}</span></a>")
+        nav.push("<a href=\"${escape_attr(site.href(n.path))}\"><span class=\"bp-nav-label\">&larr; Newer post</span><span class=\"bp-nav-name\">${escape_html(n.title)}</span></a>")
     }
     if older is .Some(o) {
-        nav.push("<a class=\"bp-nav-next\" href=\"${escape_attr(o.path)}\"><span class=\"bp-nav-label\">Older post &rarr;</span><span class=\"bp-nav-name\">${escape_html(o.title)}</span></a>")
+        nav.push("<a class=\"bp-nav-next\" href=\"${escape_attr(site.href(o.path))}\"><span class=\"bp-nav-label\">Older post &rarr;</span><span class=\"bp-nav-name\">${escape_html(o.title)}</span></a>")
     }
     if !nav.is_empty() { nav = "<nav class=\"bp-paginav\" aria-label=\"Post navigation\">$nav</nav>" }
     let share = if p.hide_share { "" } else { share_buttons(p.title, site.url(p.path)) }
+    let cover_html = rewrite_root_urls(p.cover, base)
+    let body_html = rewrite_root_urls(p.body, base)
     let main = """
         <article class="bp-article">
           <header class="bp-page-head">
@@ -992,7 +1120,7 @@ priv fn render_single(t: Theme, site: Site, css_path: str, js_path: str, p: Page
             $meta
           </header>
           <div class="bp-content">
-            ${p.cover}${p.body}
+            $cover_html$body_html
           </div>
           <footer>
             $tags
@@ -1005,7 +1133,8 @@ priv fn render_single(t: Theme, site: Site, css_path: str, js_path: str, p: Page
 }
 
 priv fn render_archive(t: Theme, site: Site, css_path: str, js_path: str, p: Page) -> str {
-    let lead = if !p.intro.is_empty() { "<div class=\"bp-lead\">${p.intro}</div>" } else if !p.description.is_empty() { "<p class=\"bp-lead\">${escape_html(p.description)}</p>" } else { "" }
+    let base = site.base_path()
+    let lead = if !p.intro.is_empty() { "<div class=\"bp-lead\">${rewrite_root_urls(p.intro, base)}</div>" } else if !p.description.is_empty() { "<p class=\"bp-lead\">${escape_html(p.description)}</p>" } else { "" }
     let main = "<header class=\"bp-page-head\"><h1>${escape_html(p.title)}</h1>$lead</header>\n"
     let year: i32 = 0
     for post in site.posts {
@@ -1017,25 +1146,25 @@ priv fn render_archive(t: Theme, site: Site, css_path: str, js_path: str, p: Pag
             let id = if year == 0 { "undated" } else { "$year" }
             main.push("<section class=\"bp-year\"><h2 id=\"$id\">$heading</h2><div class=\"bp-post-list\">\n")
         }
-        main.push(post_card(post))
+        main.push(post_card(site, post))
     }
     if year != 0 { main.push("</div></section>\n") }
-    let feed = "<link rel=\"alternate\" type=\"application/rss+xml\" href=\"/posts/index.xml\" title=\"RSS\">\n"
+    let feed = "<link rel=\"alternate\" type=\"application/rss+xml\" href=\"${escape_attr(site.href("/posts/index.xml"))}\" title=\"RSS\">\n"
     wrap(t, site, css_path, js_path, p.title, p.description, p.path, "website", feed, "", main)
 }
 
 priv fn render_list(t: Theme, site: Site, css_path: str, js_path: str, title: str, path: str, posts: Vec<Page>) -> str {
     let rows = ""
-    for post in posts { rows.push(post_card(post)) }
+    for post in posts { rows.push(post_card(site, post)) }
     let main = "<header class=\"bp-page-head\"><h1>${escape_html(title)}</h1></header>\n<div class=\"bp-post-list\">$rows</div>\n"
-    let feed = "<link rel=\"alternate\" type=\"application/rss+xml\" href=\"${escape_attr(path)}index.xml\" title=\"RSS\">\n"
+    let feed = "<link rel=\"alternate\" type=\"application/rss+xml\" href=\"${escape_attr(site.href("${path}index.xml"))}\" title=\"RSS\">\n"
     wrap(t, site, css_path, js_path, title, "$title - ${site.config.title}", path, "website", feed, "", main)
 }
 
 priv fn render_terms(t: Theme, site: Site, css_path: str, js_path: str, title: str, path: str, terms: Vec<Term>) -> str {
     let items = ""
     for term in terms {
-        items.push("<li><a href=\"${escape_attr(path)}${escape_attr(term.slug)}/\">${escape_html(term.name)} <sup>${term.posts.len()}</sup></a></li>\n")
+        items.push("<li><a href=\"${escape_attr(site.href("$path${term.slug}/"))}\">${escape_html(term.name)} <sup>${term.posts.len()}</sup></a></li>\n")
     }
     let body = if items.is_empty() { "<p class=\"bp-lead\">Nothing here yet.</p>" } else { "<ul class=\"bp-tags bp-tags-cloud\">$items</ul>" }
     let main = "<header class=\"bp-page-head\"><h1>${escape_html(title)}</h1></header>\n$body\n"
@@ -1082,13 +1211,13 @@ pub fn Theme.render(t: Theme, site: Site) -> Output {
     let home_limit = if site.config.posts_per_home == 0 { 5u64 } else { site.config.posts_per_home }
     let count = std.num.min(site.posts.len(), home_limit)
     let home_rows = ""
-    for i in 0..count { home_rows.push(post_card(site.posts[i])) }
-    let more = if site.posts.len() > count { "<p class=\"bp-more\"><a href=\"/posts/\">All posts &rarr;</a></p>" } else { "" }
+    for i in 0..count { home_rows.push(post_card(site, site.posts[i])) }
+    let more = if site.posts.len() > count { "<p class=\"bp-more\"><a href=\"${escape_attr(site.href("/posts/"))}\">All posts &rarr;</a></p>" } else { "" }
     let home_main = """
         $greeting
         ${t.home_before_posts_html}
         <section>
-          <h2 class="bp-section-title"><a href="/posts/">Recent posts</a></h2>
+          <h2 class="bp-section-title"><a href="${escape_attr(site.href("/posts/"))}">Recent posts</a></h2>
           <div class="bp-post-list">
             $home_rows
           </div>
@@ -1101,7 +1230,7 @@ pub fn Theme.render(t: Theme, site: Site) -> Output {
         if s.url.starts_with("http") { same_as.push(json_text(s.url)) }
     }
     let org_ld = "<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"Organization\",\"name\":${json_text(site.config.title)},\"url\":${json_text(site.url("/"))},\"description\":${json_text(site.config.description)},\"sameAs\":[${std.text.join(same_as, ",")}]}</script>\n"
-    let home_feed = "<link rel=\"alternate\" type=\"application/rss+xml\" href=\"/index.xml\" title=\"RSS\">\n"
+    let home_feed = "<link rel=\"alternate\" type=\"application/rss+xml\" href=\"${escape_attr(site.href("/index.xml"))}\" title=\"RSS\">\n"
     out.add_page("/", wrap(t, site, css_path, js_path, site.config.title, site.config.description, "/", "website", home_feed, org_ld, home_main))
 
     // Posts
@@ -1145,7 +1274,7 @@ pub fn Theme.render(t: Theme, site: Site) -> Output {
     }
 
     // 404, root RSS, sitemap, robots
-    let missing_main = "<section class=\"bp-missing\"><h1>404</h1><p>This page could not be found.</p><p><a href=\"/\">Return home &rarr;</a></p></section>"
+    let missing_main = "<section class=\"bp-missing\"><h1>404</h1><p>This page could not be found.</p><p><a href=\"${escape_attr(site.href("/"))}\">Return home &rarr;</a></p></section>"
     out.add("404.html", wrap(t, site, css_path, js_path, "404 Page not found", site.config.description, "/404.html", "website", "", "", missing_main))
     out.add("index.xml", render_feed(site, site.config.title, "/", site.posts))
     out.add("sitemap.xml", render_sitemap(site, sitemap_entries))
@@ -1160,8 +1289,8 @@ pub const DEFAULT_CSS: str = r####"/*! Bloodpress, MIT License: see license.txt 
 /* Default theme. Color tokens come from OKLab shades prepended by Bloodpress. */
 :root {
     color-scheme: light dark;
-    --max-width: 1040px;
-    --read-width: 720px;
+    --max-width: 780px;
+    --read-width: 780px;
     --radius: 10px;
     --font-display: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     --font-body: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;

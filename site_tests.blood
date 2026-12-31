@@ -138,3 +138,95 @@ test "serve answers routes and detects state changes" {
         assert answer("/in", STATE, false).body != first
     }
 }
+
+test "duplicate post slugs and page urls fail the build" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/content/posts/dupe.md", "---\ntitle: Dupe\ndate: 2001-05-05\nslug: old\n---\nConflict\n")?
+        assert build_problem("/in", "/out").contains("/posts/old/")
+    }
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/content/other.md", "---\ntitle: Other\nurl: /about/\n---\nConflict\n")?
+        assert build_problem("/in", "/out").contains("/about/")
+    }
+}
+
+test "tags differing only by case or punctuation merge into one slug" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/content/posts/lower.md", "---\ntitle: Lower\ndate: 2001-06-06\ntags: [go, \"C/C++\"]\n---\nHi\n")?
+        write(build("/in", "/out")?)?
+        let go_page = std.sys.Fs.read_text("/out/tags/go/index.html")?
+        assert go_page.contains("/posts/old/") && go_page.contains("/posts/new/") && go_page.contains("/posts/lower/")
+        assert std.sys.Fs.exists("/out/tags/c-c/index.html")?
+        save("/in/content/posts/sym.md", "---\ntitle: Sym\ndate: 2001-06-07\ntags: [\"+++\"]\n---\nHi\n")?
+        assert build_problem("/in", "/out").contains("no letters or digits")
+    }
+}
+
+test "output folder cannot overlap static, assets, partials, data or theme" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        for bad in ["/in/static", "/in/assets", "/in/partials", "/in/data"] {
+            assert build_problem("/in", bad).contains("folder of its own")
+        }
+    }
+}
+
+test "subfolder address prefixes assets, links, favicon and serve routes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/bloodpress.toml", "title = \"Sub Log\"\naddress = \"https://example.test/blog\"\n[[menu]]\nlabel = \"About\"\nurl = \"/about/\"\n")?
+        save("/in/static/favicon.svg", "<svg/>")?
+        save("/in/content/about.md", "---\ntitle: About\n---\nSee [old](/posts/old/).\n")?
+        write(build("/in", "/out")?)?
+        let home = std.sys.Fs.read_text("/out/index.html")?
+        assert home.contains("href=\"/blog/favicon.svg\"")
+        assert home.contains("href=\"/blog/about/\"")
+        assert home.contains("href=\"/blog/bloodpress/style.")
+        assert home.contains("src=\"/blog/bloodpress/app.")
+        assert home.contains("href=\"/blog/assets/css/")
+        assert home.contains("href=\"/blog/index.xml\"")
+        let about = std.sys.Fs.read_text("/out/about/index.html")?
+        assert about.contains("href=\"/blog/posts/old/\"")
+        assert answer("/in", "/blog/", false).status == 200
+        assert answer("/in", "/blog/about/", false).status == 200
+    }
+}
+
+test "broken internal links and anchors fail unless strict_links is false" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/content/about.md", "---\ntitle: About\n---\n## Real heading\n\nSee [bad](/missing/).\n")?
+        assert build_problem("/in", "/out").contains("broken link")
+        save("/in/content/about.md", "---\ntitle: About\n---\n## Real heading\n\nSee [bad](#nope).\n")?
+        assert build_problem("/in", "/out").contains("broken anchor")
+        save("/in/content/about.md", "---\ntitle: About\n---\n## Real heading\n\nSee [ok](#real-heading) and [blog](../blog/).\n")?
+        assert build_problem("/in", "/out") == ""
+        save("/in/bloodpress.toml", "title = \"Test\"\nstrict_links = false\n")?
+        save("/in/content/about.md", "---\ntitle: About\n---\n[ignored](/missing/).\n")?
+        assert build_problem("/in", "/out") == ""
+    }
+}
+
+test "write clears stale files from previous builds while preserving .git" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/out/.git/HEAD", "ref: refs/heads/main\n")?
+        write(build("/in", "/out")?)?
+        assert std.sys.Fs.exists("/out/posts/old/index.html")?
+        assert std.sys.Fs.exists("/out/.git/HEAD")?
+        std.sys.Fs.remove("/in/content/posts/old.md")?
+        write(build("/in", "/out")?)?
+        assert !std.sys.Fs.exists("/out/posts/old/index.html")?
+        assert std.sys.Fs.exists("/out/.git/HEAD")?
+    }
+}

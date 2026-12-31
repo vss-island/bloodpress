@@ -15,6 +15,7 @@ pub struct Config {
     pub author: str
     pub address: str
     pub language: str
+    pub favicon: str
     pub source: str
     pub posts: str
     pub out: str
@@ -27,6 +28,7 @@ pub struct Config {
     pub posts_per_home: u64
     pub strict_media: bool
     pub strict_front_matter: bool
+    pub strict_links: bool
     pub fields: Vec<str>
     pub menu: Vec<press.MenuItem>
     pub greeting: press.Greeting
@@ -72,13 +74,14 @@ priv fn str_array(doc: toml.Value, key: str, label: str) -> Vec<str> fails { Pro
 }
 
 pub fn Config.parse(text: str) -> Config fails { Problem } {
-    let doc = try { toml.parse(text)? } catch {
+    let clean_text = text.replace("\r\n", "\n").replace("\r", "\n")
+    let doc = try { toml.parse(clean_text)? } catch {
         toml.Error { line, msg, .. } => fail Problem { message: "bloodpress.toml:$line: $msg" },
     }
     let known = [
-        "title", "logo_title", "description", "author", "address", "language",
+        "title", "logo_title", "description", "author", "address", "language", "favicon",
         "source", "posts", "out", "static", "assets", "partials", "data",
-        "theme", "posts_per_home", "strict_media", "strict_front_matter",
+        "theme", "posts_per_home", "strict_media", "strict_front_matter", "strict_links",
         "fields", "menu", "greeting", "social", "params"
     ]
     if doc is .Table(entries) {
@@ -98,7 +101,7 @@ pub fn Config.parse(text: str) -> Config fails { Problem } {
                 if doc.get_array("fields") is .None { fail Problem { message: "bloodpress.toml: fields has to be a list of names in quotes" } }
             } else if e.key == "posts_per_home" {
                 if !(e.value is .Int { .. }) { fail Problem { message: "bloodpress.toml: posts_per_home has to be a number" } }
-            } else if e.key == "strict_media" || e.key == "strict_front_matter" {
+            } else if e.key == "strict_media" || e.key == "strict_front_matter" || e.key == "strict_links" {
                 if !(e.value is .Bool { .. }) { fail Problem { message: "bloodpress.toml: ${e.key} has to be true or false" } }
             } else if doc.get_str(e.key) is .None {
                 fail Problem { message: "bloodpress.toml: ${e.key} has to be a text in quotes" }
@@ -120,6 +123,7 @@ pub fn Config.parse(text: str) -> Config fails { Problem } {
     }
     let strict_media = if doc.get("strict_media") is .Some(.Bool { v }) { v } else { true }
     let strict_front_matter = if doc.get("strict_front_matter") is .Some(.Bool { v }) { v } else { true }
+    let strict_links = if doc.get("strict_links") is .Some(.Bool { v }) { v } else { true }
     let fields = str_array(doc, "fields", "fields")?
 
     let menu: Vec<press.MenuItem> = []
@@ -170,6 +174,7 @@ pub fn Config.parse(text: str) -> Config fails { Problem } {
         author: doc.get_str("author") ?? ""
         address
         language: doc.get_str("language") ?? "en"
+        favicon: doc.get_str("favicon") ?? ""
         source: doc.get_str("source") ?? "content"
         posts: doc.get_str("posts") ?? "posts"
         out: doc.get_str("out") ?? "site"
@@ -182,6 +187,7 @@ pub fn Config.parse(text: str) -> Config fails { Problem } {
         posts_per_home
         strict_media
         strict_front_matter
+        strict_links
         fields
         menu
         greeting
@@ -199,6 +205,7 @@ pub fn Config.to_press(c: Config) -> press.Config {
         author: c.author.clone()
         address: c.address.clone()
         language: c.language.clone()
+        favicon: c.favicon.clone()
         posts_per_home: c.posts_per_home
         menu: c.menu.clone()
         greeting: c.greeting.clone()

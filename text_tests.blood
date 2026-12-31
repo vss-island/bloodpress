@@ -39,3 +39,21 @@ test "clean_svg strips Hugo comment and injects ship" {
     assert press.clean_svg("a.svg", "{{- /* A boat. */ -}}\n<g>{{ partial \"ship.svg\" . }}</g>\n", "<path/>") is .Ok("<g><path/></g>")
     assert press.clean_svg("a.svg", "<g>{{ .Title }}</g>", "") is .Err(_)
 }
+
+test "slugify handles spaces, slashes, symbols and edge punctuation" {
+    assert slugify("Go fast") == "go-fast"
+    assert slugify("C/C++") == "c-c"
+    assert slugify("Rust & Go") == "rust-go"
+    assert slugify("  --Hi!-- ") == "hi"
+}
+
+test "rewrite_root_urls prefixes site-relative links and images outside code" {
+    let html_in = "<p><a href=\"/about/\">About</a> <img src=\"/a.png\"> <a href=\"https://x.test/y\">Ext</a> <a href=\"//cdn/x\">Proto</a> <a href=\"/blog/ok/\">Ok</a> <code>href=\"/no\"</code></p>"
+    let got = press.rewrite_root_urls(html_in, "/blog")
+    assert got.contains("href=\"/blog/about/\"")
+    assert got.contains("src=\"/blog/a.png\"")
+    assert got.contains("href=\"https://x.test/y\"")
+    assert got.contains("href=\"//cdn/x\"")
+    assert got.contains("href=\"/blog/ok/\"")
+    assert got.contains("<code>href=\"/no\"</code>")
+}
