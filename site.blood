@@ -168,6 +168,19 @@ priv fn extract_hrefs(html_text: str) -> Vec<str> {
     out
 }
 
+/// Whether an element of the page has this id. Ids can be written with entities, such as `a&amp;b`.
+priv fn has_id(doc: str, id: str) -> bool {
+    for quote in ["\"", "'"] {
+        let parts = doc.split("id=$quote")
+        for i in 1..parts.len() {
+            if (try parts[i].find(quote)) is .Ok(end) {
+                if html.decode_entities(parts[i][0..end].clone()) == id { return true }
+            }
+        }
+    }
+    false
+}
+
 priv fn resolve_href(from_route: str, raw_href: str, base_path: str) -> Option<(str, str)> {
     let href = html.decode_entities(raw_href.trim())
     if href.is_empty()
@@ -258,7 +271,7 @@ priv fn check_links(site: press.Site, files: Vec<press.File>, static_files: Vec<
             }
             if !frag.is_empty() && frag != "top" && found.ends_with(".html") {
                 if html_by_file.lookup(found) is .Some(doc) {
-                    if !doc.contains("id=\"$frag\"") && !doc.contains("id='$frag'") {
+                    if !has_id(doc, frag) {
                         errors.push("${p.source_file}: broken anchor \"$raw_href\"")
                     }
                 }
@@ -486,7 +499,7 @@ priv fn clear_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, Proble
     let old = std.sys.Fs.list(dir)?
     for entry in old {
         if !ours && entry.name != ".git" {
-            fail Problem { message: "\"$dir\" has files that Bloodpress didn't make, such as ${entry.name}, and a build would delete them. Choose another folder. If an older Bloodpress made this one, delete it and build again" }
+            fail Problem { message: "\"$dir\" has files that Bloodpress didn't make, such as ${entry.name}, and a build would delete them. Choose another folder. If an older Bloodpress made this one, delete everything in it except .git and build again" }
         }
     }
     // Written first and never cleared, so a build that was interrupted can be run again.

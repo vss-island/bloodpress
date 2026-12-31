@@ -266,6 +266,8 @@ test "links to addresses with accents are found" {
         save("/in/content/posts/cafe.md", "---\ntitle: Café\ndate: 2001-05-05\nslug: café\n---\n<p id=\"crème\">x</p>\n")?
         save("/in/content/about.md", "---\ntitle: About\n---\n[a](/posts/café/) [b](/posts/caf%C3%A9/#crème)\n")?
         assert build_problem("/in", "/out") == ""
+        save("/in/content/about.md", "---\ntitle: About\n---\n<p id=\"a&amp;b\">x</p>\n\n<a href=\"#a&amp;b\">go</a>\n")?
+        assert build_problem("/in", "/out") == ""
         save("/in/content/about.md", "---\ntitle: About\n---\n[a](/posts/cafè/)\n")?
         assert build_problem("/in", "/out").contains("broken link")
     }

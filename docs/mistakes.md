@@ -16,14 +16,15 @@ Give one file a different `slug` or `url`.
 
 The output directory cannot be the project root, contain the project root or `theme.blood`, or overlap `content`,
 `static`, `assets`, `partials` or `data`, also when a link leads there. Because `bloodpress build` empties `out` first,
-it also stops when the folder has files that it didn't make:
+it also stops when a folder without a `.bloodpress` file has anything but `.git` in it:
 
 ```text
 "docs" has files that Bloodpress didn't make, such as notes.txt, and a build would delete them.
 ```
 
-Choose another folder. A folder that Bloodpress made has a file named `.bloodpress`. One from a version before that
-file has to be deleted once.
+Choose another folder. Bloodpress puts a file named `.bloodpress` in every folder that it makes, and each build then
+deletes everything there except `.git`, so keep your own files somewhere else. If an older version made the folder,
+delete the files in it once, but keep `.git` if there is one.
 
 ## Static files with the name of a page
 

@@ -15,7 +15,7 @@ bloodpress --help             Show this help text
 ## Notes
 
 - `build` empties the output folder before writing, except for `.git`. It only does so in a folder that it made itself,
-  which has a file named `.bloodpress`. Any other folder has to be empty.
+  which has a file named `.bloodpress`. Any other folder has to be empty, apart from `.git`.
 - `serve` binds only to `127.0.0.1` and rebuilds on each request. If `address` includes a subfolder (such as
   `https://example.com/blog`), routes are served under `/blog/` as well.
 - `init` refuses to overwrite a directory that already contains `bloodpress.toml`.

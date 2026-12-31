@@ -44,6 +44,8 @@ test "slugify handles spaces, slashes, symbols and edge punctuation" {
     assert slugify("Go fast") == "go-fast"
     assert slugify("C/C++") == "c-c-plus-plus"
     assert slugify("C++17") == "c-plus-plus-17"
+    assert slugify("1 ++ 1") == "1-1"
+    assert slugify("c#-tips") == "c-sharp-tips" && slugify("(C#)") == "c-sharp"
     assert slugify("C#") == "c-sharp" && slugify("C") == "c"
     assert slugify("+++") == "" && slugify("#1 tip") == "1-tip" && slugify("1 + 1") == "1-1"
     assert slugify("Rust & Go") == "rust-go"
