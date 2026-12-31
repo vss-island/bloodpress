@@ -162,7 +162,7 @@ test "tags differing only by case or punctuation merge into one slug" {
         write(build("/in", "/out")?)?
         let go_page = std.sys.Fs.read_text("/out/tags/go/index.html")?
         assert go_page.contains("/posts/old/") && go_page.contains("/posts/new/") && go_page.contains("/posts/lower/")
-        assert std.sys.Fs.exists("/out/tags/c-c/index.html")?
+        assert std.sys.Fs.exists("/out/tags/c-c-plus-plus/index.html")?
         save("/in/content/posts/sym.md", "---\ntitle: Sym\ndate: 2001-06-07\ntags: [\"+++\"]\n---\nHi\n")?
         assert build_problem("/in", "/out").contains("no letters or digits")
     }
@@ -221,8 +221,8 @@ test "write removes stale generated files without deleting unrelated files" {
         std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
         save_blog()?
         save("/out/.git/HEAD", "ref: refs/heads/main\n")?
-        save("/out/keep-me.txt", "unrelated\n")?
         write(build("/in", "/out")?)?
+        save("/out/keep-me.txt", "unrelated\n")?
         assert std.sys.Fs.exists("/out/posts/old/index.html")?
         assert std.sys.Fs.exists("/out/.bloodpress-files")?
         assert std.sys.Fs.exists("/out/.git/HEAD")?
@@ -249,9 +249,13 @@ test "links to posts with accented paths pass strict link checking" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
         std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
         save_blog()?
-        save("/in/content/posts/cafe.md", "---\ntitle: Café\ndate: 2001-07-01\nslug: café\n---\nEspresso.\n")?
-        save("/in/content/about.md", "---\ntitle: About\n---\nVisit [our café](/posts/café/).\n")?
+        save("/in/content/posts/cafe.md", "---\ntitle: Café\ndate: 2001-05-05\nslug: café\n---\n<p id=\"crème\">x</p>\n")?
+        save("/in/content/about.md", "---\ntitle: About\n---\n[a](/posts/café/) [b](/posts/caf%C3%A9/#crème)\n")?
         assert build_problem("/in", "/out") == ""
+        save("/in/content/about.md", "---\ntitle: About\n---\n<p id=\"a&amp;b\">x</p>\n\n<a href=\"#a&amp;b\">go</a>\n")?
+        assert build_problem("/in", "/out") == ""
+        save("/in/content/about.md", "---\ntitle: About\n---\n[a](/posts/cafè/)\n")?
+        assert build_problem("/in", "/out").contains("broken link")
     }
 }
 
@@ -264,11 +268,10 @@ test "distinct tags like C, C# and C++ get separate pages and links" {
         save("/in/content/posts/c.md", "---\ntitle: C Post\ndate: 2001-08-03\ntags: [C]\n---\nHi\n")?
         write(build("/in", "/out")?)?
         assert std.sys.Fs.read_text("/out/tags/c/index.html")?.contains("C Post")
-        let c2 = std.sys.Fs.read_text("/out/tags/c-2/index.html")?
-        let c3 = std.sys.Fs.read_text("/out/tags/c-3/index.html")?
-        assert (c2.contains("CS Post") && c3.contains("CPP Post")) || (c2.contains("CPP Post") && c3.contains("CS Post"))
+        assert std.sys.Fs.read_text("/out/tags/c-sharp/index.html")?.contains("CS Post")
+        assert std.sys.Fs.read_text("/out/tags/c-plus-plus/index.html")?.contains("CPP Post")
         let cpp_page = std.sys.Fs.read_text("/out/posts/cpp/index.html")?
-        assert !cpp_page.contains("href=\"/tags/c/\"")
+        assert cpp_page.contains("href=\"/tags/c-plus-plus/\"")
     }
 }
 
@@ -276,10 +279,49 @@ test "a file in static cannot silently replace a generated page" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
         std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
         save_blog()?
+        save("/in/static/robots.txt", "User-agent: *\nDisallow: /private/\n")?
+        write(build("/in", "/out")?)?
+        assert std.sys.Fs.read_text("/out/robots.txt")? == "User-agent: *\nDisallow: /private/\n"
+        let served = answer("/in", "/robots.txt", false)
+        assert served.status == 200
+        assert std.text.from_utf8(served.body)? == "User-agent: *\nDisallow: /private/\n"
         save("/in/static/about/index.html", "<html>conflict</html>")?
         assert build_problem("/in", "/out").contains("static/about/index.html")
         std.sys.Fs.remove("/in/static/about/index.html")?
         save("/in/static/sitemap.xml", "<xml/>")?
         assert build_problem("/in", "/out").contains("static/sitemap.xml")
+    }
+}
+
+test "a build refuses a non-empty folder that Bloodpress did not make" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/docs/notes.txt", "mine")?
+        let refused = try { write(build("/in", "/docs")?)?; "" } catch { Problem { message } => message, _ => ? }
+        assert refused.contains("notes.txt")
+        assert std.sys.Fs.read_text("/docs/notes.txt")? == "mine"
+        assert !std.sys.Fs.exists("/docs/index.html")?
+        // An empty folder is fine, and so is one from an earlier build that stopped halfway.
+        std.sys.Fs.make_dir_all("/empty")?
+        write(build("/in", "/empty")?)?
+        std.sys.Fs.remove("/empty/index.html")?
+        write(build("/in", "/empty")?)?
+        assert std.sys.Fs.exists("/empty/index.html")?
+        // A folder containing only .git is also accepted.
+        save("/repo/.git/HEAD", "ref: refs/heads/main\n")?
+        write(build("/in", "/repo")?)?
+        assert std.sys.Fs.exists("/repo/.git/HEAD")?
+        assert std.sys.Fs.exists("/repo/index.html")?
+    }
+}
+
+test "the output folder is compared by where it really is" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        for bad in ["/in", "/", "/in/../in", "/in/content/new"] {
+            assert build_problem("/in", bad).contains("folder of its own")
+        }
     }
 }

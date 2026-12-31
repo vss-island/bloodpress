@@ -79,7 +79,8 @@ never dropped silently.
 ## Tags and categories
 
 Tags and categories are grouped by URL slug (`press.slugify`). `"Go"` and `"go"` merge into a single `/tags/go/` page
-without losing posts, and punctuation collapses cleanly (`"C/C++"` becomes `/tags/c-c/`).
+without losing posts, and other punctuation becomes a dash. `"C"`, `"C#"` and `"C++"` stay apart, as
+`/tags/c/`, `/tags/c-sharp/` and `/tags/c-plus-plus/` (and `"C/C++"` becomes `/tags/c-c-plus-plus/`).
 
 ## Media and link checks
 

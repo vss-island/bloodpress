@@ -346,19 +346,34 @@ pub fn url_encode(s: str) -> str {
     out
 }
 
-/// Converts a label into a URL-safe slug: `"Go fast"` -> `"go-fast"`, `"C/C++"` -> `"c-c"`.
+/// Letters, digits and every byte of a letter outside ASCII.
+priv fn is_slug_byte(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 128 }
+
+/// Converts a label into a URL-safe slug: `"Go fast"` -> `"go-fast"`, `"C++"` -> `"c-plus-plus"`, `"C#"` -> `"c-sharp"`.
 pub fn slugify(name: str) -> str {
     let lower = std.text.ascii_lower_str(name.trim())
     let out = std.bytes.Bytes.with_capacity(lower.len())
     let dash = false
+    let in_plus = false
     for i in 0..lower.len() {
         let c = lower.byte(i)
-        let keep = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 128
-        if keep {
+        if is_slug_byte(c) {
             if dash && !out.is_empty() { out.push_byte('-') }
             dash = false
+            in_plus = false
             out.push_byte(c)
         } else {
+            let prev_is_word = i > 0 && is_slug_byte(lower.byte(i - 1))
+            let next_is_word = i + 1 < lower.len() && is_slug_byte(lower.byte(i + 1))
+            if c == '+' && (prev_is_word || in_plus) {
+                out.push_str("-plus")
+                in_plus = true
+            } else if c == '#' && prev_is_word && !next_is_word {
+                out.push_str("-sharp")
+                in_plus = false
+            } else {
+                in_plus = false
+            }
             dash = true
         }
     }

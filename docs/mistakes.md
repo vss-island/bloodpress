@@ -15,13 +15,22 @@ Give one file a different `slug` or `url`.
 ## Unsafe output folder
 
 The output directory cannot be the project root, contain the project root or `theme.blood`, or overlap `content`,
-`static`, `assets`, `partials` or `data`. Relative paths such as `--out ..` are resolved to real absolute paths before
-checking. When writing, Bloodpress only removes stale files recorded in its previous `.bloodpress-files` manifest.
+`static`, `assets`, `partials` or `data`, including through symlinks or relative paths such as `--out ..` (paths are
+resolved to real absolute paths before checking). An existing folder without a `.bloodpress-files` manifest must be
+empty, apart from `.git`:
+
+```text
+"docs" has files that Bloodpress didn't make, such as notes.txt. Choose another folder, or remove the old generated files (keeping .git) and build again
+```
+
+If an older version of Bloodpress created the folder, remove only the old generated files (keeping `.git` if present)
+and build again. Once `.bloodpress-files` exists, future builds remove only stale files recorded in that manifest.
 
 ## Static file conflicts with a page
 
 If a file in `static/` (such as `static/about/index.html` or `static/sitemap.xml`) has the same path as a generated
-page or asset, the build stops instead of silently overwriting it.
+page or asset, the build stops instead of silently overwriting it. `static/robots.txt` is allowed so you can supply
+your own `robots.txt`.
 
 ## Missing or external media
 
