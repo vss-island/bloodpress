@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Bloodpress">
+  <defs>
+    <clipPath id="bp-bar">
+      <rect x="20" y="99" width="88" height="10" rx="5"/>
+    </clipPath>
+    <mask id="bp-nib-cut">
+      <rect width="128" height="128" fill="#fff"/>
+      <rect x="61.5" y="10" width="5" height="46" rx="2.5" fill="#000"/>
+      <circle cx="64" cy="63" r="8" fill="#000"/>
+    </mask>
+  </defs>
+  <!-- Blood-drop fountain nib -->
+  <g mask="url(#bp-nib-cut)">
+    <path d="M64 11 C64 11 31 50 31 73 C31 85.5 39.5 92.5 52 94 L64 94 L64 11 Z" fill="#ef3346"/>
+    <path d="M64 11 C64 11 97 50 97 73 C97 85.5 88.5 92.5 76 94 L64 94 L64 11 Z" fill="#b80922"/>
+    <path d="M64 26 L44 70 L64 70 Z" fill="#cf0a26" opacity="0.45"/>
+    <path d="M64 26 L84 70 L64 70 Z" fill="#8f0519" opacity="0.45"/>
+  </g>
+  <!-- Ice rim around breather eye -->
+  <circle cx="64" cy="63" r="8" fill="none" stroke="#c9f5ff" stroke-width="2.5"/>
+  <!-- Printing press platen & type bars -->
+  <g clip-path="url(#bp-bar)">
+    <rect x="20" y="99" width="44" height="10" fill="#ef3346"/>
+    <rect x="64" y="99" width="44" height="10" fill="#b80922"/>
+    <rect x="52" y="102" width="24" height="4" rx="2" fill="#c9f5ff"/>
+  </g>
+  <rect x="36" y="114" width="56" height="7" rx="3.5" fill="#9c061c"/>
+</svg>

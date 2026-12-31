@@ -1,5 +1,6 @@
-# Bloodpress
+# <img src="docs/images/logo.svg" alt="" width="36" height="36" align="center"> Bloodpress
 
+[![Documentation](https://img.shields.io/badge/docs-vsslog.dev-blue)](https://vsslog.dev/bloodpress/)
 [![CI status](https://github.com/vss-island/bloodpress/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/vss-island/bloodpress/actions/workflows/test.yml?query=branch%3Amain)
 [![Language: Blood](https://img.shields.io/badge/language-Blood-dc1f3a?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjMzMCAyODUgMzY0IDQ2MCI%2BPHBhdGggZD0iTTQ5NC43NSAzMDcuMzdBMjAgMjAgMCAwIDEgNTI5LjI1IDMwNy4zN0w2NDguMjQgNTA5Ljk5QTE1OCAxNTggMCAxIDEgMzc1Ljc2IDUwOS45OVoiIGZpbGw9IiNmZmYiLz48L3N2Zz4%3D)](https://blood-lang.org)
 [![License](https://img.shields.io/github/license/vss-island/bloodpress)](https://github.com/vss-island/bloodpress/blob/main/LICENSE)
@@ -7,6 +8,8 @@
 Bloodpress turns a folder of Markdown posts into a static blog. It is written in
 [Blood](https://github.com/anomalyco/blood) and lets you write your theme in Blood too —
 from tweaking two colors to rendering completely custom HTML, layouts and shortcodes.
+
+**[Read the documentation](https://vsslog.dev/bloodpress/)**, a site that [Kozuki](https://github.com/vss-island/kozuki) builds from [`docs/`](docs/index.md).
 
 Like [Kozuki](https://github.com/vss-island/kozuki), a custom `theme.blood` is compiled
 with **no I/O capabilities**: the compiler itself rejects a theme that tries to read files,

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Bloodpress">
+  <path fill="currentColor" fill-rule="evenodd" d="M64 12 C64 12 31 50 31 73 C31 85.5 39.5 92.5 52 94 L76 94 C88.5 92.5 97 85.5 97 73 C97 50 64 12 64 12 Z M61.5 14 L66.5 14 L66.5 58 L61.5 58 Z M64 53.5 A9.5 9.5 0 1 0 64 72.5 A9.5 9.5 0 1 0 64 53.5 Z"/>
+  <rect x="20" y="99" width="88" height="10" rx="5" fill="currentColor"/>
+  <rect x="36" y="114" width="56" height="7" rx="3.5" fill="currentColor"/>
+</svg>

@@ -1,4 +1,5 @@
 /site
+/target
 /bloodpress
 /example/site
 .DS_Store

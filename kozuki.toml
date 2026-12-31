@@ -1,0 +1,18 @@
+# Bloodpress documentation, built with https://github.com/vss-island/kozuki
+title = "Bloodpress"
+repo = "https://github.com/vss-island/bloodpress"
+source = "docs"
+out = "target/docs"
+logo = "images/logo.svg"
+symbol = "chisel"
+theme = "blood"
+address = "https://vsslog.dev/bloodpress/"
+base = "/bloodpress/"
+
+[[action]]
+label = "Start your first blog"
+page = "start.md"
+
+[[action]]
+label = "Write a theme in Blood"
+page = "write/theme.md"
