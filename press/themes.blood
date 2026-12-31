@@ -296,6 +296,14 @@ priv fn post_meta_head(site: Site, p: Page) -> str {
     """
 }
 
+priv fn term_slug(terms: Vec<Term>, name: str) -> str {
+    let want = std.text.lower(name.trim())
+    for term in terms {
+        if std.text.lower(term.name.trim()) == want { return term.slug.clone() }
+    }
+    slugify(name)
+}
+
 priv fn render_single(t: Theme, site: Site, css_path: str, js_path: str, p: Page, newer: Option<Page>, older: Option<Page>) -> str {
     let base = site.base_path()
     let lead = if p.is_post && !p.description.is_empty() {
@@ -310,7 +318,8 @@ priv fn render_single(t: Theme, site: Site, css_path: str, js_path: str, p: Page
     if !p.tags.is_empty() {
         tags = "<ul class=\"bp-tags\">"
         for tag in p.tags {
-            tags.push("<li><a href=\"${escape_attr(site.href("/tags/${slugify(tag)}/"))}\">${escape_html(tag)}</a></li>")
+            let slug = term_slug(site.tags, tag)
+            tags.push("<li><a href=\"${escape_attr(site.href("/tags/$slug/"))}\">${escape_html(tag)}</a></li>")
         }
         tags.push("</ul>")
     }

@@ -14,7 +14,8 @@ bloodpress --help             Show this help text
 
 ## Notes
 
-- `build` removes stale files and directories inside the output folder before writing, while keeping `.git` intact.
+- `build` tracks generated files in `.bloodpress-files` inside the output folder and removes only stale files from
+  previous builds (plus empty parent directories), leaving unrelated files and `.git` untouched.
 - `serve` binds only to `127.0.0.1` and rebuilds on each request. If `address` includes a subfolder (such as
   `https://example.com/blog`), routes are served under `/blog/` as well.
 - `init` refuses to overwrite a directory that already contains `bloodpress.toml`.

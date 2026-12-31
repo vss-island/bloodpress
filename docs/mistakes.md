@@ -15,8 +15,13 @@ Give one file a different `slug` or `url`.
 ## Unsafe output folder
 
 The output directory cannot be the project root, contain the project root or `theme.blood`, or overlap `content`,
-`static`, `assets`, `partials` or `data`. Because `bloodpress build` clears stale files from `out`, this prevents
-accidentally deleting your own files.
+`static`, `assets`, `partials` or `data`. Relative paths such as `--out ..` are resolved to real absolute paths before
+checking. When writing, Bloodpress only removes stale files recorded in its previous `.bloodpress-files` manifest.
+
+## Static file conflicts with a page
+
+If a file in `static/` (such as `static/about/index.html` or `static/sitemap.xml`) has the same path as a generated
+page or asset, the build stops instead of silently overwriting it.
 
 ## Missing or external media
 

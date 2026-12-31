@@ -216,17 +216,70 @@ test "broken internal links and anchors fail unless strict_links is false" {
     }
 }
 
-test "write clears stale files from previous builds while preserving .git" {
+test "write removes stale generated files without deleting unrelated files" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
         std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
         save_blog()?
         save("/out/.git/HEAD", "ref: refs/heads/main\n")?
+        save("/out/keep-me.txt", "unrelated\n")?
         write(build("/in", "/out")?)?
         assert std.sys.Fs.exists("/out/posts/old/index.html")?
+        assert std.sys.Fs.exists("/out/.bloodpress-files")?
         assert std.sys.Fs.exists("/out/.git/HEAD")?
+        assert std.sys.Fs.exists("/out/keep-me.txt")?
         std.sys.Fs.remove("/in/content/posts/old.md")?
         write(build("/in", "/out")?)?
         assert !std.sys.Fs.exists("/out/posts/old/index.html")?
+        assert !std.sys.Fs.exists("/out/posts/old")?
         assert std.sys.Fs.exists("/out/.git/HEAD")?
+        assert std.sys.Fs.exists("/out/keep-me.txt")?
+    }
+}
+
+test "relative parent output path cannot wrap the project directory" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        assert build_problem("/in", "/in/..").contains("folder of its own")
+        assert build_problem("/in", "/in/../in").contains("folder of its own")
+    }
+}
+
+test "links to posts with accented paths pass strict link checking" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/content/posts/cafe.md", "---\ntitle: Café\ndate: 2001-07-01\nslug: café\n---\nEspresso.\n")?
+        save("/in/content/about.md", "---\ntitle: About\n---\nVisit [our café](/posts/café/).\n")?
+        assert build_problem("/in", "/out") == ""
+    }
+}
+
+test "distinct tags like C, C# and C++ get separate pages and links" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/content/posts/cpp.md", "---\ntitle: CPP Post\ndate: 2001-08-01\ntags: [\"C++\"]\n---\nHi\n")?
+        save("/in/content/posts/cs.md", "---\ntitle: CS Post\ndate: 2001-08-02\ntags: [\"C#\"]\n---\nHi\n")?
+        save("/in/content/posts/c.md", "---\ntitle: C Post\ndate: 2001-08-03\ntags: [C]\n---\nHi\n")?
+        write(build("/in", "/out")?)?
+        assert std.sys.Fs.read_text("/out/tags/c/index.html")?.contains("C Post")
+        let c2 = std.sys.Fs.read_text("/out/tags/c-2/index.html")?
+        let c3 = std.sys.Fs.read_text("/out/tags/c-3/index.html")?
+        assert (c2.contains("CS Post") && c3.contains("CPP Post")) || (c2.contains("CPP Post") && c3.contains("CS Post"))
+        let cpp_page = std.sys.Fs.read_text("/out/posts/cpp/index.html")?
+        assert !cpp_page.contains("href=\"/tags/c/\"")
+    }
+}
+
+test "a file in static cannot silently replace a generated page" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.sys.Clock.Test.advance(std.time.nanos(MIDDAY))
+        save_blog()?
+        save("/in/static/about/index.html", "<html>conflict</html>")?
+        assert build_problem("/in", "/out").contains("static/about/index.html")
+        std.sys.Fs.remove("/in/static/about/index.html")?
+        save("/in/static/sitemap.xml", "<xml/>")?
+        assert build_problem("/in", "/out").contains("static/sitemap.xml")
     }
 }
