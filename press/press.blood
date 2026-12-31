@@ -606,10 +606,10 @@ pub fn share_buttons(title: str, permalink: str, list_class: str = "bp-share") -
 pub fn render_feed(site: Site, title: str, path: str, posts: Vec<Page>) -> str {
     let items = ""
     for post in posts {
-        let date = if post.date is .Some(d) { rfc822_date(d) } else { "" }
+        let date = if post.date is .Some(d) { "<pubDate>${rfc822_date(d)}</pubDate>" } else { "" }
         let link = escape_html(site.url(post.path))
         let desc = escape_html(escape_html(post.description))
-        items.push("<item><title>${escape_html(post.title)}</title><link>$link</link><pubDate>$date</pubDate><guid>$link</guid><description>$desc</description></item>\n")
+        items.push("<item><title>${escape_html(post.title)}</title><link>$link</link>$date<guid>$link</guid><description>$desc</description></item>\n")
     }
     let name = escape_html(title)
     let page_url = escape_html(site.url(path))

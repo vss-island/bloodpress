@@ -48,7 +48,7 @@ priv fn validate_choice(value: str) -> str fails { Problem } {
 priv fn validate_address(address: str) -> str fails { Problem } {
     if address.is_empty() { return "" }
     let host = address.replace("https://", "").replace("http://", "")
-    if host.len() == address.len() || !address.starts_with("http") || host.starts_with("/") || host.contains("//") || address.contains(" ") || address.contains("?") || address.contains("#") {
+    if host.is_empty() || host.len() == address.len() || !address.starts_with("http") || host.starts_with("/") || host.contains("//") || address.contains(" ") || address.contains("?") || address.contains("#") {
         fail Problem { message: "bloodpress.toml: address has to be the full site URL, such as \"https://example.com\"" }
     }
     let clean = address.clone()
@@ -242,7 +242,7 @@ test "built-in themes and custom theme files are accepted" {
 
 test "address is validated and stripped of trailing slashes" {
     assert Config.parse("title = \"A\"\naddress = \"https://vsslog.dev/\"")?.address == "https://vsslog.dev"
-    for bad in ["vsslog.dev", "ftp://vsslog.dev", "https://vsslog.dev?x=1", "https://a//b"] {
+    for bad in ["https://", "vsslog.dev", "ftp://vsslog.dev", "https://vsslog.dev?x=1", "https://a//b"] {
         let r = try Config.parse("title = \"A\"\naddress = \"$bad\"")
         assert r is .Err(p) && p.message.contains("address")
     }

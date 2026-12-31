@@ -610,10 +610,10 @@ pub fn share_buttons(title: str, permalink: str, list_class: str = "bp-share") -
 pub fn render_feed(site: Site, title: str, path: str, posts: Vec<Page>) -> str {
     let items = ""
     for post in posts {
-        let date = if post.date is .Some(d) { rfc822_date(d) } else { "" }
+        let date = if post.date is .Some(d) { "<pubDate>${rfc822_date(d)}</pubDate>" } else { "" }
         let link = escape_html(site.url(post.path))
         let desc = escape_html(escape_html(post.description))
-        items.push("<item><title>${escape_html(post.title)}</title><link>$link</link><pubDate>$date</pubDate><guid>$link</guid><description>$desc</description></item>\n")
+        items.push("<item><title>${escape_html(post.title)}</title><link>$link</link>$date<guid>$link</guid><description>$desc</description></item>\n")
     }
     let name = escape_html(title)
     let page_url = escape_html(site.url(path))
@@ -1090,11 +1090,12 @@ priv fn post_meta_head(site: Site, p: Page) -> str {
         tags_meta.push("<meta property=\"article:tag\" content=\"${escape_attr(tag)}\">\n")
         kw.push(json_text(tag))
     }
+    let dates = if day.is_empty() { "" } else { "\"datePublished\":${json_text(day)},\"dateModified\":${json_text(day)}," }
     let published = if day.is_empty() { "" } else { "<meta property=\"article:published_time\" content=\"$day\">\n<meta property=\"article:modified_time\" content=\"$day\">\n" }
     """
     <meta property="article:section" content="posts">
     $published$tags_meta<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Posts","item":${json_text(site.url("/posts/"))}},{"@type":"ListItem","position":2,"name":$title_json,"item":${json_text(link)}}]}</script>
-    <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":$title_json,"name":$title_json,"description":$desc_json,"keywords":[${std.text.join(kw, ",")}],"wordCount":"${p.word_count}","inLanguage":${json_text(site.config.language)},"datePublished":${json_text(day)},"dateModified":${json_text(day)},"author":{"@type":"Person","name":$author_json},"mainEntityOfPage":{"@type":"WebPage","@id":${json_text(link)}},"publisher":{"@type":"Organization","name":$site_json}}</script>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":$title_json,"name":$title_json,"description":$desc_json,"keywords":[${std.text.join(kw, ",")}],"wordCount":"${p.word_count}","inLanguage":${json_text(site.config.language)},$dates"author":{"@type":"Person","name":$author_json},"mainEntityOfPage":{"@type":"WebPage","@id":${json_text(link)}},"publisher":{"@type":"Organization","name":$site_json}}</script>
     """
 }
 
@@ -1301,7 +1302,8 @@ pub fn Theme.render(t: Theme, site: Site) -> Output {
     let missing_main = "<section class=\"bp-missing\"><h1>404</h1><p>This page could not be found.</p><p><a href=\"${escape_attr(site.href("/"))}\">Return home &rarr;</a></p></section>"
     out.add("404.html", wrap(t, site, css_path, js_path, "404 Page not found", site.config.description, "/404.html", "website", "", "", missing_main))
     out.add("index.xml", render_feed(site, site.config.title, "/", site.posts))
-    out.add("sitemap.xml", render_sitemap(site, sitemap_entries))
+    // A sitemap needs full addresses.
+    if !site.config.address.is_empty() { out.add("sitemap.xml", render_sitemap(site, sitemap_entries)) }
     out.add("robots.txt", render_robots(site))
     out
 }

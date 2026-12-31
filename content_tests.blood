@@ -139,3 +139,19 @@ test "unsafe slug or url is rejected" {
     let r = try parse_page("content/x.md", "---\ntitle: X\nurl: /a//b/\n---\nHi\n", false, [], true)
     assert r is .Err(p) && p.message.contains("//")
 }
+
+test "a draft is never published because of how true is written" {
+    for yes in ["true", "True", "TRUE", "\"true\""] { assert post("draft: $yes", "")?.hidden }
+    for no in ["false", "False", "null"] { assert !post("draft: $no", "")?.hidden }
+    for bad in ["yes", "on", "1", "[true]"] {
+        assert problem("draft: $bad", "").contains("draft has to be true or false")
+    }
+    assert problem("hidemeta: yes", "").contains("hidemeta has to be true or false")
+}
+
+test "an address starts with a slash and has no characters that end a path" {
+    assert page("url: about")?.page.path == "/about/"
+    for bad in ["what?", "a#b", "50%", "a\\b"] {
+        assert problem("title: A\nslug: '$bad'", "").contains("can't contain")
+    }
+}

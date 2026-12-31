@@ -114,7 +114,7 @@ Write standard GitHub-flavored Markdown with syntax-highlighted code blocks.
 {{< audio src="/audio/clip.mp3" >}}
 ```
 
-- `draft: true` hides a post until you pass `--drafts`.
+- `draft: true` hides a post until you pass `--drafts`. Values other than `true` and `false` stop the build.
 - Future-dated posts wait for the first build on or after that date (their media is still checked).
 - `layout: archives` renders a year-grouped archive page.
 - `hidemeta: true` and `disableShare: true` hide reading metadata or share buttons on a page.
