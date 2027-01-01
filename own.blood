@@ -83,7 +83,7 @@ priv fn compile_runner(file: str, folder: str, bin: str, limit: u64) needs { std
     fail bloodpress.Problem { message: "$file is written in Blood, and Blood isn't installed. Get it from https://github.com/anomalyco/blood#get-started" }
 }
 
-priv fn compiler_version(cwd: str) -> str needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+priv fn compiler_version(cwd: str) -> str needs { std.sys.Env, std.sys.Process } fails { bloodpress.Problem, std.sys.IoError } {
     let home = std.sys.Env.var("HOME") ?? ""
     for program in ["blood", "$home/.blood/bin/blood"] {
         let c = std.sys.command(program)
@@ -92,6 +92,7 @@ priv fn compiler_version(cwd: str) -> str needs { std.sys.Env, std.sys.Process }
         c.timeout_ns = VERSION_TIMEOUT_NS
         let r = std.sys.Process.run_status(c) catch {
             std.sys.IoError { kind: .NotFound, .. } => continue,
+            std.sys.IoError { kind: .TimedOut, .. } => fail bloodpress.Problem { message: "Blood took too long to report its version." },
             _ => ?,
         }
         if r.timed_out || !(r.status is .Code { code: 0 }) { continue }
