@@ -24,11 +24,13 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
 
 priv const COMPILE_LIMIT_NS: u64 = 60_000_000_000
 priv const RUN_LIMIT_NS: u64 = 30_000_000_000
+priv const VERSION_TIMEOUT_NS: u64 = 5_000_000_000
 priv const HOUR_NS: i64 = 3_600_000_000_000
+priv const WORKSPACE_FILE: str = "Workspace { members: [\"press\", \"theme\", \"runner\"] }\n"
 
 priv fn workspace_files(theme_source: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = [
-        ("workspace.blood", "Workspace { members: [\"press\", \"theme\", \"runner\"] }\n")
+        ("workspace.blood", WORKSPACE_FILE)
         ("press/package.blood", "Package { name: \"press\", caps: [] }\n")
         ("theme/package.blood", "Package { name: \"theme\", caps: [], deps: [Dep { name: \"press\", caps: [] }] }\n")
         ("runner/package.blood", "Package { name: \"runner\", entry: \"runner.main\", caps: [.Fs, .Env, .Stdio], deps: [Dep { name: \"press\", caps: [] }, Dep { name: \"theme\", caps: [] }] }\n")
@@ -82,6 +84,42 @@ priv fn compile_runner(file: str, folder: str, bin: str, limit: u64) needs { std
     fail bloodpress.Problem { message: "$file is written in Blood, and Blood isn't installed. Get it from https://github.com/anomalyco/blood#get-started" }
 }
 
+priv fn compiler_version(cwd: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { bloodpress.Problem, std.sys.IoError } {
+    // Probe in a workspace like the build folder so Blood resolves the same toolchain pin.
+    let probe = "$cwd/probe"
+    std.sys.Fs.make_dir_all(probe)?
+    std.sys.Fs.write_atomic("$probe/workspace.blood", std.bytes.of_str(WORKSPACE_FILE))?
+    let home = std.sys.Env.var("HOME") ?? ""
+    for program in ["blood", "$home/.blood/bin/blood"] {
+        let c = std.sys.command(program)
+        c.args = ["--version"]
+        c.cwd = probe.clone()
+        c.timeout_ns = VERSION_TIMEOUT_NS
+        let r = std.sys.Process.run_status(c) catch {
+            std.sys.IoError { kind: .NotFound, .. } => continue,
+            std.sys.IoError { kind: .TimedOut, .. } => fail bloodpress.Problem { message: "Blood took too long to report its version." },
+            _ => ?,
+        }
+        if r.timed_out { fail bloodpress.Problem { message: "Blood took too long to report its version." } }
+        if !(r.status is .Code { code: 0 }) { fail bloodpress.Problem { message: "$program couldn't report its version." } }
+        let version = r.stdout.trim()
+        if version.is_empty() { fail bloodpress.Problem { message: "$program reported an empty version." } }
+        return version.clone()
+    }
+    "blood-unavailable"
+}
+
+priv fn cache_key(files: Vec<(str, str)>, compiler: str) -> u64 {
+    let h = std.hash.Xxh64.new(0)
+    h.update(std.bytes.of_str("bloodpress-theme-v2"))
+    h.update(std.bytes.of_str(compiler))
+    for (path, source) in files {
+        h.update(std.bytes.of_str(path))
+        h.update(std.bytes.of_str(source))
+    }
+    h.finish()
+}
+
 priv fn tidy(all: str, current: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let now = std.sys.Fs.stat(current)?.modified.ns
     for e in std.sys.Fs.list(all)? {
@@ -94,13 +132,9 @@ priv fn tidy(all: str, current: str) needs { std.sys.Fs } fails { std.sys.IoErro
 
 priv fn run_within(file: str, theme_source: str, site: press.Site, compile_limit: u64, run_limit: u64) -> press.Output needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { bloodpress.Problem, std.sys.IoError } {
     let files = workspace_files(theme_source)
-    let h = std.hash.Xxh64.new(0)
-    for (path, source) in files {
-        h.update(std.bytes.of_str(path))
-        h.update(std.bytes.of_str(source))
-    }
-    let key = h.finish()
     let all = cache_dir()?
+    std.sys.Fs.make_dir_all(all)?
+    let key = cache_key(files, compiler_version(all)?)
     let folder = "$all/theme-$key"
     std.sys.Fs.make_dir_all(folder)?
     // Builds that run at the same time share this folder, so they take turns.

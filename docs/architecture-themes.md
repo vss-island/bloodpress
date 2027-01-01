@@ -45,8 +45,8 @@ use `Fs`, `Env`, `Net`, `Process`, `Stdio`, or foreign `extern` services.
 ### Caching, locking, and atomic swaps
 
 - **Cache path:** Uses `$XDG_CACHE_HOME/bloodpress/theme-<xxh64>` (falling back to `$HOME/.cache/bloodpress/theme-<xxh64>`).
-  The `Xxh64` key hashes every workspace file's path and contents, so editing `theme.blood` or upgrading Bloodpress
-  invalidates the cache automatically.
+  The `Xxh64` key hashes every workspace file's path and contents plus the installed Blood compiler version, so
+  editing `theme.blood`, changing the embedded SDK or runner, or upgrading Blood invalidates the cache automatically.
 - **Concurrency:** `std.sys.Fs.with_lock("$folder/lock", .Exclusive, ...)` serializes parallel builds targeting the
   same theme hash.
 - **Atomic compilation:** Invokes `blood build --dev runner.main -o $bin.new` (trying `blood` on `PATH`, then

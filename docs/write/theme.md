@@ -8,7 +8,7 @@ theme = "theme.blood"
 ```
 
 Your theme is compiled when the blog is built, so you need [Blood](https://github.com/anomalyco/blood#get-started)
-0.0.30 and Clang 16 or newer (Apple Clang 17 or newer on macOS arm64). The eight built-in themes work without them, and the
+0.0.30 and Clang 16 or newer (Clang 18 or newer on Linux arm64; Apple Clang 17 or newer on macOS arm64). The eight built-in themes work without them, and the
 [GitHub Action](../publish.md) installs Blood for you.
 
 ## Start from a built-in preset
