@@ -26,6 +26,13 @@ pub fn render(site: press.Site) -> press.Output {
 The built-in presets are `press.blood()`, `paper()`, `forest()`, `ember()`, `lagoon()`, `cobalt()`, `obsidian()` and
 `orchid()`.
 
+![OKLab palette generation flow](../diagrams/oklab-palette.excalidraw)
+
+> [!TIP]
+> Picking any `#rrggbb` accent automatically rotates all 15 light and dark CSS tokens in OKLab space while keeping
+> relative luminance fixed for readable contrast. See
+> [OKLab palette generation](../architecture-themes.md#oklab-palette-generation) for the exact math.
+
 | Method | What it does |
 | --- | --- |
 | `.accent(hex)` | Sets the primary accent color (`#rrggbb`); OKLab shades keep light/dark text readable |
@@ -82,3 +89,6 @@ output.
 > [!NOTE]
 > This is a language-level limit rather than an OS sandbox, and Blood is young. Run pull requests from forks using the
 > `pull_request` event (without secrets), never `pull_request_target`.
+>
+> For how the isolated 3-package workspace, cache locking, and timeouts work, read
+> [Themes, SDK and isolation](../architecture-themes.md).

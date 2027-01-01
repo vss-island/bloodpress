@@ -12,6 +12,13 @@
 - [Posts, pages and shortcodes](write/posts.md)
 - [Write a theme in Blood](write/theme.md)
 
+# Architecture
+
+- [How Bloodpress fits together](architecture.md)
+- [Build pipeline and live preview](architecture-build.md)
+- [Content and rendering pipeline](architecture-content.md)
+- [Themes, SDK and isolation](architecture-themes.md)
+
 # Reference
 
 - [Settings](settings.md)

@@ -12,6 +12,10 @@ from tweaking two colors to rendering completely custom HTML, layouts and shortc
 
 **[Read the documentation](https://vsslog.dev/bloodpress/)**, a site that [Kozuki](https://github.com/vss-island/kozuki) builds from [`docs/`](docs/index.md).
 
+- Guides: [Quick start](docs/start.md) · [Publish](docs/publish.md) · [Posts & shortcodes](docs/write/posts.md) · [Themes in Blood](docs/write/theme.md)
+- Architecture: [Overview](docs/architecture.md) · [Build & live preview](docs/architecture-build.md) · [Content pipeline](docs/architecture-content.md) · [Themes & isolation](docs/architecture-themes.md)
+- Reference: [Settings](docs/settings.md) · [Theme SDK](docs/sdk.md) · [CLI](docs/command-line.md) · [When a build stops](docs/mistakes.md)
+
 Like [Kozuki](https://github.com/vss-island/kozuki), a custom `theme.blood` is compiled
 with **no I/O capabilities**: the compiler itself rejects a theme that tries to read files,
 touch the network, or run commands.
