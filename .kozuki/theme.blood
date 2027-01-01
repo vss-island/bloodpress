@@ -220,8 +220,8 @@ float printer_d(vec3 p){
   float chest_e=ell(p-CHEST,vec3(.20,.19,.27));
   d=both(d,both(skirt,both(torso,chest_e,.05),.05),.04);
   // 3D overlapping samue V-collar lapels on the chest.
-  float lap_r=cap(p,CHEST+vec3(.06,.14,-.095),CHEST+vec3(.145,-.04,.025),.030,.022);
-  float lap_l=cap(p,CHEST+vec3(.06,.14,.095),CHEST+vec3(.138,-.02,-.015),.028,.020);
+  float lap_r=cap(p,CHEST+vec3(.13,.15,-.10),CHEST+vec3(.235,-.04,.025),.032,.024);
+  float lap_l=cap(p,CHEST+vec3(.13,.15,.10),CHEST+vec3(.228,-.02,-.015),.030,.022);
   d=both(d,min(lap_r,lap_l),.018);
   // Fuller draped samue upper sleeves cuffed neatly above forearms.
   float rsl=cap(p,RSH,REL,.125,.084);
@@ -266,7 +266,7 @@ float printer_d(vec3 p){
   float flut=sin(T*2.4)*.012;
   float rib1=cap(p,HEAD+vec3(-.13,.04,.01),HEAD+vec3(-.27,-.05+flut,.05),.016,.009);
   float rib2=cap(p,HEAD+vec3(-.13,.03,-.01),HEAD+vec3(-.25,-.10-flut,-.04),.015,.008);
-  float juban=cap(p,CHEST+vec3(.05,.15,-.062),CHEST+vec3(.112,.045,.005),.020,.016);
+  float juban=cap(p,CHEST+vec3(.115,.17,-.072),CHEST+vec3(.215,.045,.008),.026,.020);
   float hb_d=min(min(min(band,htie),juban),min(rib1,rib2));
   if(hb_d<d){d=hb_d;PART=5.;}
 
@@ -646,7 +646,7 @@ vec3 scenery(vec2 p,vec3 c,float px){
   if(p.y<0.)return c;
   // Subtle warm diagonal twilight sunbeam wash streaming through the open doorway bay.
   float beam_x=(p.x+.12)+p.y*.55;
-  float sbeam=exp(-beam_x*beam_x*5.5)*(1.-smoothstep(.36,.46,p.y))*mask(p.x+.52,px)*mask(.36-p.x,px);
+  float sbeam=exp(-beam_x*beam_x*5.5)*(1.-smoothstep(.36,.46,p.y))*mask(-.52-p.x,px)*mask(p.x-.36,px);
   c+=vec3(1.,.72,.42)*sbeam*.09;
   float left_in=mask(p.x+.55,px);
   float right_in=mask(.39-p.x,px);
