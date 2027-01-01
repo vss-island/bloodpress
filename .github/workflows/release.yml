@@ -1,0 +1,96 @@
+# Builds the binaries that install.sh downloads, and publishes them as a GitHub release when a v* tag is pushed
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [install.sh, package.blood, package.lock, .github/workflows/release.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/test.yml
+
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15, platform: macos-arm64 }
+          - { os: ubuntu-24.04, platform: linux-x64 }
+          - { os: ubuntu-24.04-arm, platform: linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      ASSET: bloodpress-${{ matrix.platform }}.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches package.blood
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^ *version: "\(.*\)".*/\1/p' package.blood)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version $version in package.blood"
+            exit 1
+          fi
+      - name: Install Blood
+        run: |
+          version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' package.blood)
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh" -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version "$version"
+      - name: Build
+        env:
+          BLOOD_CPU: generic # the default needs a CPU with AVX2 on x64
+        run: |
+          mkdir dist
+          "$HOME/.blood/bin/blood" build --release -o dist/bloodpress
+          cp LICENSE dist/
+          tar -czf "$ASSET" -C dist bloodpress LICENSE
+      - name: Install it with install.sh and build a blog
+        run: |
+          # Stands in for curl, so install.sh gets this build instead of a published release.
+          mkdir "$RUNNER_TEMP/fake" "$RUNNER_TEMP/assets"
+          cp "$ASSET" "$RUNNER_TEMP/assets/"
+          (cd "$RUNNER_TEMP/assets" && shasum -a 256 "$ASSET" > SHA256SUMS)
+          cat > "$RUNNER_TEMP/fake/curl" <<'EOF'
+          #!/bin/sh
+          while [ $# -gt 1 ]; do
+            if [ "$1" = -o ]; then to=$2; shift; fi
+            shift
+          done
+          cp "$RUNNER_TEMP/assets/${1##*/}" "$to"
+          EOF
+          chmod +x "$RUNNER_TEMP/fake/curl"
+          PATH="$RUNNER_TEMP/fake:$PATH" BLOODPRESS_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
+          "$RUNNER_TEMP/bin/bloodpress" init "$RUNNER_TEMP/blog"
+          "$RUNNER_TEMP/bin/bloodpress" build "$RUNNER_TEMP/blog"
+          test -f "$RUNNER_TEMP/blog/site/index.html"
+      - name: Run it on an older Linux without Blood
+        if: runner.os == 'Linux'
+        run: docker run --rm -v "$PWD/dist:/dist:ro" debian:12-slim sh -c '/dist/bloodpress init /blog && /dist/bloodpress build /blog'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish the release
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum bloodpress-macos-arm64.tar.gz bloodpress-linux-x64.tar.gz bloodpress-linux-arm64.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Bloodpress ${GITHUB_REF_NAME#v}" --generate-notes ./*

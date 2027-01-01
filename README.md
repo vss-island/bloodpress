@@ -22,15 +22,17 @@ touch the network, or run commands.
 
 ## Install
 
-You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.28 and Clang 16 or newer.
-
 ```sh
-git clone https://github.com/vss-island/bloodpress && cd bloodpress
-mkdir -p ~/.local/bin
-blood build -o ~/.local/bin/bloodpress
+curl -fsSL https://raw.githubusercontent.com/vss-island/bloodpress/main/install.sh | sh
 ```
 
-Make sure `~/.local/bin` is in your `PATH`.
+This puts the latest release in `~/.local/bin`, on Apple silicon Macs (macOS 15 or newer) and Linux (x64 and arm64).
+Run it again to upgrade.
+
+A blog with its own `theme.blood` also needs [Blood](https://github.com/anomalyco/blood#get-started) 0.0.28 and
+Clang 16 or newer, because the theme is compiled when the blog is built. The built-in themes need neither.
+
+[Other ways to install](docs/start.md#install) cover picking a version or folder, and building from source.
 
 ## Quick start
 
@@ -44,9 +46,10 @@ bloodpress build my-blog   # write the finished site to my-blog/site
 Pass `--out DIR` to `build` to write somewhere else, `--drafts` to `build` or `serve`
 to include drafts and future-dated posts, and `--port PORT` to `serve` to pick another port.
 
-Try the included example:
+Try the example from this repository, which has its own theme and so needs Blood:
 
 ```sh
+git clone https://github.com/vss-island/bloodpress && cd bloodpress
 bloodpress build example
 ```
 
@@ -180,7 +183,7 @@ untrusted pull requests with `pull_request` (no secrets), never `pull_request_ta
 ```yaml
 steps:
   - uses: actions/checkout@v4
-  - uses: vss-island/bloodpress@v0.1.0
+  - uses: vss-island/bloodpress@v0.1.1
     id: site
   - uses: actions/upload-pages-artifact@v3
     with:

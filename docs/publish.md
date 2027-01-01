@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: vss-island/bloodpress@v0.1.0 # pin to a commit SHA for reproducibility
+      - uses: vss-island/bloodpress@v0.1.1 # pin to a commit SHA for reproducibility
         id: site
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -62,7 +62,7 @@ Pass `out` to build into the folder Cloudflare Pages publishes, or run `bloodpre
 command:
 
 ```yaml
-- uses: vss-island/bloodpress@v0.1.0
+- uses: vss-island/bloodpress@v0.1.1
   with:
     directory: .
     out: public

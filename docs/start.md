@@ -1,7 +1,5 @@
 # Build your first blog
 
-You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.28 and Clang 16 or newer.
-
 ::: steps
 1. **Install** Bloodpress into `~/.local/bin` (see [Install](#install)).
 2. **Scaffold** a starter blog with `bloodpress init my-blog`.
@@ -12,7 +10,27 @@ You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.28 and Clan
 
 ## Install
 
-Clone the repository and build the binary into a folder on your `PATH`:
+```sh
+curl -fsSL https://raw.githubusercontent.com/vss-island/bloodpress/main/install.sh | sh
+```
+
+This downloads the latest release, verifies its checksum and puts `bloodpress` in `~/.local/bin`. Run it again to
+upgrade. There are binaries for Apple silicon Macs (macOS 15 or newer) and for Linux on x64 and arm64.
+
+Set `BLOODPRESS_VERSION` to install a specific version (0.1.1 or newer), or `BLOODPRESS_INSTALL_DIR` to use another folder:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vss-island/bloodpress/main/install.sh |
+  BLOODPRESS_VERSION=0.1.1 BLOODPRESS_INSTALL_DIR=~/bin sh
+```
+
+> [!NOTE]
+> A blog with its own `theme.blood` also needs [Blood](https://github.com/anomalyco/blood#get-started) 0.0.28 and
+> Clang 16 or newer, because the theme is compiled when the blog is built. The built-in themes need neither.
+
+### Build from source
+
+With Blood and Clang installed, clone the repository and build the binary into a folder on your `PATH`:
 
 ```sh
 git clone https://github.com/vss-island/bloodpress && cd bloodpress
@@ -79,7 +97,8 @@ bloodpress build my-blog --drafts
 
 ## Try the example
 
-This repository includes a small blog with a custom `theme.blood` in [`example/`](../example/bloodpress.toml):
+The repository includes a small blog with a custom `theme.blood` in [`example/`](../example/bloodpress.toml). With Blood
+installed, clone the repository and run this inside it:
 
 ```sh
 bloodpress build example

@@ -2,7 +2,7 @@
 namespace bloodpress
 
 /// The same as `version` in package.blood.
-priv const VERSION: str = "0.1.0"
+priv const VERSION: str = "0.1.1"
 
 priv const HELP: str = """
 Bloodpress turns a folder of Markdown into a blog, with themes written in Blood.
