@@ -11,6 +11,8 @@ bloodpress check my-blog   # catch broken links, missing media and typos
 bloodpress build my-blog   # write the finished site
 ```
 
+![How Bloodpress builds your blog](diagrams/how-it-works.excalidraw)
+
 ## What you get
 
 - **Plain HTML.** Every page works without JavaScript and ships with RSS feeds, a sitemap, `robots.txt` and a 404 page.
@@ -27,13 +29,14 @@ bloodpress build my-blog   # write the finished site
 
 ## Find your way
 
-| You want to | Read |
-| --- | --- |
-| Install Bloodpress and start a blog | [Build your first blog](start.md) |
-| Deploy to GitHub Pages or Cloudflare Pages | [Publish it](publish.md) |
-| Write posts, covers, archives and shortcodes | [Posts, pages and shortcodes](write/posts.md) |
-| Customize colors or write a `theme.blood` | [Write a theme in Blood](write/theme.md) |
-| Look up a setting in `bloodpress.toml` | [Settings](settings.md) |
-| Check every type and helper in `press` | [Theme SDK](sdk.md) |
-| See all CLI verbs and flags | [Command line](command-line.md) |
-| Understand a build error | [When a build stops](mistakes.md) |
+::: cards
+- [Build your first blog](start.md) Install Bloodpress, scaffold a project, preview live, and run your first build.
+- [Publish it](publish.md) Deploy to GitHub Pages or Cloudflare Pages with the composite Action.
+- [Posts, pages and shortcodes](write/posts.md) Folder layout, front matter, covers, shortcodes, tags, and media checks.
+- [Write a theme in Blood](write/theme.md) Customize a built-in preset with OKLab colors or render custom HTML with `press`.
+- [How Bloodpress fits together](architecture.md) Architecture overview, clickable pipeline diagram, and module map.
+- [Settings](settings.md) Every key in `bloodpress.toml`, defaults, built-in themes, menus, and params.
+- [Theme SDK](sdk.md) Every struct, method, and helper in the pure `press` namespace.
+- [Command line](command-line.md) All CLI verbs, flags, manifest notes, and exit codes.
+- [When a build stops](mistakes.md) Quick diagnosis for duplicate routes, strict checks, and theme errors.
+:::

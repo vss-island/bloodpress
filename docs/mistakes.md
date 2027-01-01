@@ -2,6 +2,24 @@
 
 Bloodpress fails fast with the file name and reason whenever something would silently break your blog.
 
+<div class="filterable" data-label="Filter build errors">
+
+| Symptom | Where to look | Quick fix |
+| --- | --- | --- |
+| Two files write to the same route | [Duplicate addresses](#duplicate-addresses) | Change `slug` or `url` on one file |
+| Route contains `?`, `#`, `%`, `\`, `..`, or `//` | [Addresses that can't work](#addresses-that-cant-work) | Use clean path segments |
+| `draft: yes` or non-boolean switch | [Switches that aren't true or false](#switches-that-arent-true-or-false) | Set `true` or `false` |
+| Output overlaps project or lacks `.bloodpress-files` | [Unsafe output folder](#unsafe-output-folder) | Pick a separate folder or remove old generated files |
+| `static/` file collides with a generated page | [Static file conflicts with a page](#static-file-conflicts-with-a-page) | Rename one file (`static/robots.txt` is allowed) |
+| Symlink inside `static/` | [Symbolic links in static](#symbolic-links-in-static) | Copy the real file into `static/` |
+| External or missing image/video/audio `src` | [Missing or external media](#missing-or-external-media) | Save the file under `static/` and reference `/...` |
+| Broken internal `<a href>` or `#anchor` | [Broken links and anchors](#broken-links-and-anchors) | Fix the target path or heading ID |
+| Unknown front-matter key or `{{< ... >}}` | [Unknown front matter or shortcodes](#unknown-front-matter-or-shortcodes) | Add to `fields`, fence examples, or use a custom theme |
+| Tag like `"+++"` produces empty slug | [Empty tag or category slug](#empty-tag-or-category-slug) | Use letters or digits in the tag name |
+| Theme compile, capability, or timeout failure | [Custom theme errors](#custom-theme-errors) | Remove I/O/extern calls and fix reported lines |
+
+</div>
+
 ## Duplicate addresses
 
 Two posts with the same `slug` (or a page with the same `url`) stop the build so one page never overwrites another:

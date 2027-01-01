@@ -2,6 +2,8 @@
 
 All settings live in `bloodpress.toml`. Only `title` is required. Unknown or mistyped keys stop the build.
 
+<div class="filterable" data-label="Filter settings">
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `title` | | Site title |
@@ -24,6 +26,8 @@ All settings live in `bloodpress.toml`. Only `title` is required. Unknown or mis
 | `strict_front_matter` | `true` | Stop the build on unknown front-matter keys |
 | `strict_links` | `true` | Stop the build on broken internal links or `#anchor` targets |
 | `fields` | `[]` | Extra allowed front-matter keys exposed in `page.extra` |
+
+</div>
 
 ## Built-in themes
 

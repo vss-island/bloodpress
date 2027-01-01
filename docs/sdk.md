@@ -4,6 +4,8 @@ A custom `theme.blood` imports the pure `press` namespace. It depends only on `s
 
 ## Data types
 
+<div class="filterable" data-label="Filter types">
+
 | Type | Fields |
 | --- | --- |
 | `press.Site` | `config`, `posts`, `pages`, `tags`, `categories`, `assets`, `partials`, `data`, `year`, `today` |
@@ -16,6 +18,8 @@ A custom `theme.blood` imports the pure `press` namespace. It depends only on `s
 | `press.Entry` | `key: str`, `value: str` |
 | `press.File` | `path: str`, `text: str` |
 | `press.Output` | `files: Vec<File>`, `errors: Vec<str>` |
+
+</div>
 
 ## Methods
 
@@ -44,3 +48,7 @@ A custom `theme.blood` imports the pure `press` namespace. It depends only on `s
   `press.json_items`.
 - **Components & feeds:** `press.social_icon(name)`, `press.share_buttons(title, permalink, list_class)`,
   `press.render_feed(site, title, path, posts)`, `press.render_sitemap(site, entries)`, `press.render_robots(site)`.
+
+> [!TIP]
+> For how `press` is embedded into the binary, compiled alongside a user's `theme.blood` with `caps: []`, and used to
+> generate OKLab color tokens, read [Themes, SDK and isolation](architecture-themes.md).

@@ -50,6 +50,11 @@ endings are supported.
 Any other key stops the build unless you list it under `fields` in `bloodpress.toml` (or set
 `strict_front_matter = false`).
 
+> [!TIP]
+> Custom front-matter fields listed in `fields` (plus `art` and `scene`) are passed to themes as `page.extra` and can
+> be read with `page.extra_str(key)`. See [Content and rendering pipeline](../architecture-content.md) for the full
+> validation flow.
+
 ## Covers
 
 ```yaml
@@ -89,3 +94,7 @@ without losing posts, and other punctuation becomes a dash. `"C"`, `"C#"` and `"
   skipped.
 - With `strict_links = true` (default), every internal link and `#anchor` in Markdown is checked against the built
   pages and static files.
+
+> [!NOTE]
+> Both checks run in memory during `build()`, so `bloodpress check` catches broken media and links without touching your
+> output directory. Learn more in [Build pipeline and live preview](../architecture-build.md#internal-link-and-anchor-checking).
