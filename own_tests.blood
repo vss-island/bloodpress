@@ -88,7 +88,7 @@ test "a theme cannot access files, env, process, stdio or foreign externs" {
             assert e.contains("no access to files")
         }
         let ext = error_for("namespace theme\n\nextern service C { fn getpid() -> i32 = \"getpid\" }\n\npub fn render(site: press.Site) -> press.Output { provide { std.Unsafe, C } { let _ = C.getpid(); press.Output.new() } }\n")
-        assert ext.contains("does not declare capabilities")
+        assert ext.contains("must declare the `ffi` it writes")
     }
 }
 

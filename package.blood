@@ -3,7 +3,7 @@ Package {
     name: "bloodpress"
     version: "0.1.1"
     entry: "bloodpress.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     deps: [
         Dep { name: "md", source: .Blood }
         Dep { name: "yaml", source: .Blood }
