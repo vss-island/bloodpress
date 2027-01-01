@@ -35,6 +35,8 @@ If your shell can't find `bloodpress` afterwards, add its folder to your `PATH` 
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
+Then open a new terminal.
+
 To uninstall, delete `~/.local/bin/bloodpress`, and `~/.cache/bloodpress` if you used a custom theme.
 
 ### Build from source

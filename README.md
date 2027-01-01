@@ -208,9 +208,10 @@ blood test
 
 1. Change the version in `package.blood` and `main.blood`, and the `bloodpress@v...` references in `README.md` and
    `docs/publish.md`. Merge that to `main`.
-2. Push a tag with the same version:
+2. Tag the merged commit with the same version:
 
    ```sh
+   git switch main && git pull --ff-only
    git tag -a v1.2.3 -m "Bloodpress 1.2.3" && git push origin v1.2.3
    ```
 
