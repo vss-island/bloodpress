@@ -211,8 +211,9 @@ blood test
 2. Tag the merged commit with the same version:
 
    ```sh
-   git switch main && git pull --ff-only
-   git tag -a v1.2.3 -m "Bloodpress 1.2.3" && git push origin v1.2.3
+   git fetch origin main &&
+     git tag -a v1.2.3 -m "Bloodpress 1.2.3" origin/main &&
+     git push origin v1.2.3
    ```
 
 The [release workflow](.github/workflows/release.yml) then runs the tests, builds and tries the binaries, and publishes
