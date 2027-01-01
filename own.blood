@@ -26,10 +26,11 @@ priv const COMPILE_LIMIT_NS: u64 = 60_000_000_000
 priv const RUN_LIMIT_NS: u64 = 30_000_000_000
 priv const VERSION_TIMEOUT_NS: u64 = 5_000_000_000
 priv const HOUR_NS: i64 = 3_600_000_000_000
+priv const WORKSPACE_FILE: str = "Workspace { members: [\"press\", \"theme\", \"runner\"] }\n"
 
 priv fn workspace_files(theme_source: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = [
-        ("workspace.blood", "Workspace { members: [\"press\", \"theme\", \"runner\"] }\n")
+        ("workspace.blood", WORKSPACE_FILE)
         ("press/package.blood", "Package { name: \"press\", caps: [] }\n")
         ("theme/package.blood", "Package { name: \"theme\", caps: [], deps: [Dep { name: \"press\", caps: [] }] }\n")
         ("runner/package.blood", "Package { name: \"runner\", entry: \"runner.main\", caps: [.Fs, .Env, .Stdio], deps: [Dep { name: \"press\", caps: [] }, Dep { name: \"theme\", caps: [] }] }\n")
@@ -83,12 +84,16 @@ priv fn compile_runner(file: str, folder: str, bin: str, limit: u64) needs { std
     fail bloodpress.Problem { message: "$file is written in Blood, and Blood isn't installed. Get it from https://github.com/anomalyco/blood#get-started" }
 }
 
-priv fn compiler_version(cwd: str) -> str needs { std.sys.Env, std.sys.Process } fails { bloodpress.Problem, std.sys.IoError } {
+priv fn compiler_version(cwd: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { bloodpress.Problem, std.sys.IoError } {
+    // Probe in a workspace like the build folder so Blood resolves the same toolchain pin.
+    let probe = "$cwd/probe"
+    std.sys.Fs.make_dir_all(probe)?
+    std.sys.Fs.write_atomic("$probe/workspace.blood", std.bytes.of_str(WORKSPACE_FILE))?
     let home = std.sys.Env.var("HOME") ?? ""
     for program in ["blood", "$home/.blood/bin/blood"] {
         let c = std.sys.command(program)
         c.args = ["--version"]
-        c.cwd = cwd.clone()
+        c.cwd = probe.clone()
         c.timeout_ns = VERSION_TIMEOUT_NS
         let r = std.sys.Process.run_status(c) catch {
             std.sys.IoError { kind: .NotFound, .. } => continue,
