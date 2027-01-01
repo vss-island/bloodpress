@@ -1,7 +1,7 @@
 /// Bloodpress turns a folder of Markdown into a blog, with themes written in Blood.
 Package {
     name: "bloodpress"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "bloodpress.main"
     toolchain: "0.0.28"
     deps: [
