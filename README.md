@@ -49,6 +49,7 @@ to include drafts and future-dated posts, and `--port PORT` to `serve` to pick a
 Try the example from this repository, which has its own theme and so needs Blood:
 
 ```sh
+git clone https://github.com/vss-island/bloodpress && cd bloodpress
 bloodpress build example
 ```
 
