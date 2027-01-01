@@ -30,7 +30,7 @@ This puts the latest release in `~/.local/bin`, on Apple silicon Macs (macOS 15 
 Run it again to upgrade.
 
 A blog with its own `theme.blood` also needs [Blood](https://github.com/anomalyco/blood#get-started) 0.0.30 and
-Clang 16 or newer (Apple Clang 17 or newer on macOS arm64), because the theme is compiled when the blog is built. The built-in themes need neither.
+Clang 16 or newer (Clang 18 or newer on Linux arm64; Apple Clang 17 or newer on macOS arm64), because the theme is compiled when the blog is built. The built-in themes need neither.
 
 [Other ways to install](docs/start.md#install) cover picking a version or folder, and building from source.
 

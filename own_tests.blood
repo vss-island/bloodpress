@@ -67,6 +67,13 @@ pub fn render(site: press.Site) -> press.Output {
     }
 }
 
+test "the theme cache key includes the compiler version" {
+    let files = workspace_files("namespace theme\n\npub fn render(site: press.Site) -> press.Output { press.Output.new() }\n")
+    let first = cache_key(files, "blood 0.0.30")
+    let second = cache_key(files, "blood 0.0.31")
+    assert first != second
+}
+
 test "a compile error names the user theme file" {
     provide { std.sys.Host } {
         let e = error_for("namespace theme\n\npub fn render(site: press.Site) -> press.Output { press.theme(\"#0b6e8a\", 3) }\n")

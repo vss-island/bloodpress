@@ -96,7 +96,7 @@ theme.blood is written in Blood, and Blood isn't installed. Get it from https://
 ```
 
 The `bloodpress` binary includes the built-in themes, but a blog's own `theme.blood` is compiled when the blog is built.
-Install [Blood](https://github.com/anomalyco/blood#get-started) 0.0.30 and Clang 16 or newer (Apple Clang 17 or newer on macOS arm64), or set `theme` to a
+Install [Blood](https://github.com/anomalyco/blood#get-started) 0.0.30 and Clang 16 or newer (Clang 18 or newer on Linux arm64; Apple Clang 17 or newer on macOS arm64), or set `theme` to a
 built-in theme. Bloodpress looks for `blood` on your `PATH`, then in `~/.blood/bin`.
 
 ## Custom theme errors
