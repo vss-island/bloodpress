@@ -95,9 +95,11 @@ priv fn compiler_version(cwd: str) -> str needs { std.sys.Env, std.sys.Process }
             std.sys.IoError { kind: .TimedOut, .. } => fail bloodpress.Problem { message: "Blood took too long to report its version." },
             _ => ?,
         }
-        if r.timed_out || !(r.status is .Code { code: 0 }) { continue }
+        if r.timed_out { fail bloodpress.Problem { message: "Blood took too long to report its version." } }
+        if !(r.status is .Code { code: 0 }) { fail bloodpress.Problem { message: "$program couldn't report its version." } }
         let version = r.stdout.trim()
-        if !version.is_empty() { return version.clone() }
+        if version.is_empty() { fail bloodpress.Problem { message: "$program reported an empty version." } }
+        return version.clone()
     }
     "blood-unavailable"
 }
