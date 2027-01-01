@@ -4,6 +4,14 @@ Turns a folder of Markdown into a static blog, with themes written in Blood. Mad
 [vss-island](https://github.com/vss-island) and built with the same care as
 [Kozuki](https://github.com/vss-island/kozuki).
 
+Install it on an Apple silicon Mac or Linux ([other ways to install](start.md#install)):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vss-island/bloodpress/main/install.sh | sh
+```
+
+Then make a blog:
+
 ```sh
 bloodpress init my-blog    # scaffold a starter blog
 bloodpress serve my-blog   # preview while you write

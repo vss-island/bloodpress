@@ -28,6 +28,15 @@ curl -fsSL https://raw.githubusercontent.com/vss-island/bloodpress/main/install.
 > A blog with its own `theme.blood` also needs [Blood](https://github.com/anomalyco/blood#get-started) 0.0.28 and
 > Clang 16 or newer, because the theme is compiled when the blog is built. The built-in themes need neither.
 
+If your shell can't find `bloodpress` afterwards, add its folder to your `PATH` in your shell's startup file, such as
+`~/.zshrc` or `~/.bashrc`:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+To uninstall, delete `~/.local/bin/bloodpress`, and `~/.cache/bloodpress` if you used a custom theme.
+
 ### Build from source
 
 With Blood and Clang installed, clone the repository and build the binary into a folder on your `PATH`:

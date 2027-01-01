@@ -16,6 +16,7 @@ Bloodpress fails fast with the file name and reason whenever something would sil
 | Broken internal `<a href>` or `#anchor` | [Broken links and anchors](#broken-links-and-anchors) | Fix the target path or heading ID |
 | Unknown front-matter key or `{{< ... >}}` | [Unknown front matter or shortcodes](#unknown-front-matter-or-shortcodes) | Add to `fields`, fence examples, or use a custom theme |
 | Tag like `"+++"` produces empty slug | [Empty tag or category slug](#empty-tag-or-category-slug) | Use letters or digits in the tag name |
+| `Blood isn't installed` | [Blood isn't installed](#blood-isnt-installed) | Install Blood and Clang, or use a built-in theme |
 | Theme compile, capability, or timeout failure | [Custom theme errors](#custom-theme-errors) | Remove I/O/extern calls and fix reported lines |
 
 </div>
@@ -87,6 +88,16 @@ blog.
 ## Empty tag or category slug
 
 Tags like `"+++"` contain no letters or digits for a URL and stop the build.
+
+## Blood isn't installed
+
+```text
+theme.blood is written in Blood, and Blood isn't installed. Get it from https://github.com/anomalyco/blood#get-started
+```
+
+The `bloodpress` binary includes the built-in themes, but a blog's own `theme.blood` is compiled when the blog is built.
+Install [Blood](https://github.com/anomalyco/blood#get-started) 0.0.28 and Clang 16 or newer, or set `theme` to a
+built-in theme. Bloodpress looks for `blood` on your `PATH`, then in `~/.blood/bin`.
 
 ## Custom theme errors
 
