@@ -7,6 +7,10 @@ Bloodpress ships with eight color presets, and you can go further by adding a `t
 theme = "theme.blood"
 ```
 
+Your theme is compiled when the blog is built, so you need [Blood](https://github.com/anomalyco/blood#get-started)
+0.0.28 and Clang 16 or newer. The eight built-in themes work without them, and the
+[GitHub Action](../publish.md) installs Blood for you.
+
 ## Start from a built-in preset
 
 Every theme file lives in `namespace theme` and exports `pub fn render(site: press.Site) -> press.Output`. The simplest

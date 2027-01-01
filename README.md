@@ -204,6 +204,22 @@ blood lint
 blood test
 ```
 
+### Release a new version
+
+1. Change the version in `package.blood` and `main.blood`, and the `bloodpress@v...` references in `README.md` and
+   `docs/publish.md`. Merge that to `main`.
+2. Tag the merged commit with the same version:
+
+   ```sh
+   git fetch origin main &&
+     git tag -a v1.2.3 -m "Bloodpress 1.2.3" origin/main &&
+     git push origin v1.2.3
+   ```
+
+The [release workflow](.github/workflows/release.yml) then runs the tests, builds and tries the binaries, and publishes
+them as a GitHub release, where `install.sh` finds them. If a job fails because GitHub had no free runner, rerun the
+failed jobs.
+
 ## License
 
 [MIT](LICENSE).
