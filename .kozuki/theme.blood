@@ -9,6 +9,7 @@ pub fn theme() -> look.Theme {
             grass_dark: "#1b1410", grass_light: "#3d2c1e", bloom: "#ffd580", leaf_dark: "#4f0f1a", leaf_light: "#e65330"
         })
         .starry()
+        .lit_by(look.Light { rock: "#ff0000", sign: "#ffd7a0", halo: "#ff9a4a" })
         .scenery(WASHITSU)
         .showing(press_machine())
         .css("#k-stone{height:138%;top:0}@media(max-width:940px){#k-stone{height:112%;top:0}}")
@@ -31,9 +32,9 @@ const PRESS: str = r##"
 const float LOOP=5.6;
 const vec3 PC=vec3(.44,.16,.06);
 const vec3 SC=vec3(1.78,0.,.18);
-float DROP,SW,IMP,PGLOW,MAT,PART,PROP_PART,BSC;
+float DROP,SW,IMP,PGLOW,MAT,PART,PROP_PART,BSC,HEADT;
 vec3 BQ;
-vec3 HUB,LTIP,GRIP,CW_END;
+vec3 HUB,LTIP,GRIP,POM,CW_END;
 vec3 LFOOT,RFOOT,HIP,CHEST,HEAD,RSH,LSH,LHAND,REL,LEL,RKNEE,LKNEE;
 
 vec3 at(){return vec3(M.x*.18,.35,0.);}
@@ -97,21 +98,33 @@ void pre(){
   SW=mix(.24,.82,DROP);
   vec3 hdir=vec3(-cos(SW),0.,-sin(SW));
   LTIP=HUB+hdir*.86;
-  GRIP=LTIP+vec3(-.02,-.34-.06*DROP,-.08);
+  POM=LTIP+vec3(-.02,-.34-.06*DROP,-.08);
+  // Hand grips the shaft just above the pommel knob.
+  GRIP=POM+normalize(LTIP-POM)*.105;
   CW_END=HUB-hdir*.42;
 
-  LFOOT=vec3(-.80,-.88,-.32);
-  RFOOT=vec3(-1.26,-.88,-.06);
+  LFOOT=vec3(-.80,-.86,-.32);
+  RFOOT=vec3(-1.26,-.86,-.06);
   HIP=vec3(-1.04+.10*DROP,-.04-.06*DROP,-.20-.05*DROP);
   CHEST=vec3(-.96+.16*DROP,.52-.08*DROP,-.22-.08*DROP);
-  HEAD=CHEST+vec3(.07+.04*DROP,.34-.02*DROP,-.01);
-  RSH=CHEST+vec3(-.04,.02,-.20);
-  LSH=CHEST+vec3(.06,.02,.20);
-  LHAND=vec3(PC.x-.76,PC.y+.06+.04*(1.-DROP),-.06);
-  REL=ik2(RSH,GRIP,.44,.42,vec3(-.25,-.85,-.65));
-  LEL=ik2(LSH,LHAND,.44,.42,vec3(-.30,-.70,.55));
-  RKNEE=ik2(HIP+vec3(-.08,-.02,.06),RFOOT,.48,.48,vec3(.35,.05,-.45));
-  LKNEE=ik2(HIP+vec3(.08,-.02,-.06),LFOOT,.48,.48,vec3(.45,.05,-.55));
+  HEAD=CHEST+vec3(.095+.035*DROP,.325-.02*DROP,-.01);
+  HEADT=-.06-.13*DROP;
+  RSH=CHEST+vec3(-.015,.060,-.205);
+  LSH=CHEST+vec3(.010,.060,.205);
+  // Brace hand: wrist joint stays planted on the pillar front (no sliding as he leans).
+  LHAND=vec3(PC.x-.835,PC.y+.015,-.076);
+  // Elbows chosen so forearms approach each hand along natural wrist alignment.
+  REL=ik2(RSH,GRIP,.44,.42,vec3(-.60,.02,-.72));
+  LEL=ik2(LSH,LHAND,.44,.42,vec3(-.25,-.80,-.05));
+  RKNEE=ik2(HIP+vec3(-.08,-.02,.06),RFOOT+vec3(0.,-.02,0.),.48,.48,vec3(.35,.05,-.45));
+  LKNEE=ik2(HIP+vec3(.08,-.02,-.06),LFOOT+vec3(0.,-.02,0.),.48,.48,vec3(.45,.05,-.55));
+}
+
+// Head-local frame: tilts the sculpted face and hair down toward the work.
+vec3 hq(vec3 p){
+  vec3 q=p-HEAD;
+  float c=cos(HEADT),s=sin(HEADT);
+  return vec3(q.x*c+q.y*s,-q.x*s+q.y*c,q.z);
 }
 
 float room_d(vec3 p){
@@ -144,8 +157,8 @@ float screw_d(vec3 p){
   float sp=cyl(p-vec3(PC.x,(y0+y1)*.5,PC.z),.082,max((y0-y1)*.5,.05));
   float hub=cyl(p-HUB,.12,.072);
   float arm=cap(p,HUB,LTIP,.040,.036);
-  float hdl=cap(p,LTIP,GRIP,.034,.042);
-  float pom=length(p-GRIP)-.055;
+  float hdl=cap(p,LTIP,POM,.034,.042);
+  float pom=length(p-POM)-.055;
   float cw=cap(p,HUB,CW_END,.034,.030);
   float cwb=length(p-CW_END)-.062;
   return min(min(min(sp,hub),min(arm,hdl)),min(pom,min(cw,cwb)));
@@ -186,15 +199,27 @@ float props_d(vec3 p){
 }
 vec3 sheet_local(vec3 p,int idx,out float sc){
   float fi=float(idx);
-  float ph=fract(T/LOOP+fi/3.);
-  float rise=smoothstep(0.,.95,ph);
-  sc=smoothstep(0.,.12,ph)*(1.-smoothstep(.80,1.,ph));
-  vec3 pos=vec3(1.58-.14*rise+.08*sin(rise*3.14159+fi),-.30+rise*1.46,-.08+.16*sin(rise*3.14159));
+  // Three sheets per impression, released in a gentle stagger as the platen lifts.
+  // Each stays aloft for a full cycle, so three are always drifting up and out of frame.
+  float u0=.48+fi*.07;
+  float ph=fract(T/LOOP-u0);
+  float s=ph;
+  float peel=smoothstep(0.,.06,s);
+  float rise=pow(s,.95);
+  vec3 pos=vec3(1.62+(fi-1.)*.10-.12*s+.07*sin(s*4.2+fi*2.1),
+                -.44+4.35*rise,
+                -.02+.20*s+.06*sin(s*3.1+fi));
+  pos.x+=.03*sin(T*1.3+fi*2.);
+  pos.y+=.025*sin(s*11.+fi*2.4)*s;
+  sc=smoothstep(0.,.035,s)*(1.-smoothstep(.972,1.,s));
+  sc*=1.-.10*s;
   vec3 q=p-pos;
-  q.xz*=rot(-.18+.32*sin(rise*3.14159+fi));
-  q.xy*=rot(-.12-.22*rise+.10*sin(T*2.2+fi*2.1));
-  q.yz*=rot(.18*sin(rise*4.2+fi));
-  q.z-=.14*q.x*q.x;
+  // Peel from lying on the stack up to facing the room, with gentle flutter.
+  q.xz*=rot(-.34*(1.-peel)+.18*sin(s*5.1+fi)+.08*sin(s*11.));
+  q.yz*=rot(-.95*(1.-peel)+.16*sin(s*9.5+fi*1.7));
+  q.xy*=rot(-.12+.20*s+.12*sin(T*1.7+fi*2.3));
+  q.z-=.12*q.x*q.x+.05*s*sin(s*9.3+fi*2.)*q.y*q.y;
+  q.z-=.03*s*sin(q.x*13.+T*3.4+fi*2.)*q.y*3.;
   return q;
 }
 float pages_d(vec3 p,out vec3 bq,out float bsc){
@@ -208,72 +233,232 @@ float pages_d(vec3 p,out vec3 bq,out float bsc){
   }
   return d;
 }
+// Tabi foot with split toe, waraji straw sole and straps.
+float foot_d(vec3 p,vec3 F,float yaw){
+  vec3 q=p-F;
+  float c=cos(yaw),s=sin(yaw);
+  q=vec3(q.x*c-q.z*s,q.y,q.x*s+q.z*c);
+  float ank=ell(q-vec3(0.,.006,0.),vec3(.047,.047,.043));
+  float mid=cap(q,vec3(0.,-.004,0.),vec3(.092,-.022,0.),.045,.033);
+  float toe=ell(q-vec3(.134,-.028,0.),vec3(.043,.022,.038));
+  float foot=both(ank,both(mid,toe,.02),.022);
+  float sole=sbox(q-vec3(.045,-.051,0.),vec3(.118,.009,.058),.007);
+  float s1=cap(q,vec3(.050,-.042,-.052),vec3(.072,.003,0.),.009,.0075);
+  float s2=cap(q,vec3(.050,-.042,.052),vec3(.072,.003,0.),.009,.0075);
+  float s3=cap(q,vec3(.096,.000,0.),vec3(.114,-.034,0.),.008,.007);
+  return min(both(foot,sole,.012),min(both(s1,s2,.006),s3));
+}
+
+// Oriented ellipsoid for anatomy aligned to a local bone frame.
+float oell(vec3 q,vec3 ax,vec3 ay,vec3 az,vec3 r){
+  vec3 l=vec3(dot(q,ax)/r.x,dot(q,ay)/r.y,dot(q,az)/r.z);
+  float k=length(l);
+  return k*(k-1.)/max(length(l/r),.001);
+}
+
+// Right hand gripping the handleshaft: wrist -> carpals -> palm -> 4 curled
+// three-joint fingers wrapping the shaft + opposing thumb over the near side.
+float hand_grip(vec3 p,vec3 c,vec3 axis,vec3 wr){
+  axis=normalize(axis);
+  vec3 w=wr-c; w-=axis*dot(w,axis);
+  w=length(w)>.0001?normalize(w):vec3(-1.,0.,0.);
+  vec3 s=normalize(cross(axis,w));
+  if(s.z>0.)s=-s; // fingers wrap on the camera-facing side of the shaft
+  vec3 W=c+w*.118;
+  // Wrist/carpal block and forearm-heel connection.
+  float d=ell(p-W,vec3(.026,.022,.025));
+  d=both(d,cap(p,W,c+w*.054,.026,.030),.016);
+  // Palm slab, ~9cm long x 8.4cm across x 2.6cm thick, aligned to the hand frame.
+  d=both(d,oell(p-(c+w*.058),w,s,axis,vec3(.030,.016,.042)),.018);
+  // Finger chains: index (top) to little (bottom), each MCP-PIP-DIP.
+  float R=.0405;
+  for(int i=0;i<4;i++){
+    float fi=float(i);
+    float o=(1.5-fi)*.0205;
+    float lenf=fi<.5?.96:(fi<1.5?1.0:(fi<2.5?.93:.80));
+    float rr=fi<.5?.0103:(fi<1.5?.0107:(fi<2.5?.0098:.0086));
+    float a1=.34+(fi-1.5)*.035;
+    float a2=a1+1.02*lenf;
+    float a3=a2+.92*lenf;
+    float a4=a3+.78*lenf;
+    float rad=R+rr*.72;
+    vec3 j0=c+(w*cos(a1)+s*sin(a1))*(rad+.006)+axis*o;
+    vec3 j1=c+(w*cos(a2)+s*sin(a2))*(rad+.002)+axis*o;
+    vec3 j2=c+(w*cos(a3)+s*sin(a3))*rad+axis*o;
+    vec3 j3=c+(w*cos(a4)+s*sin(a4))*(rad-.002)+axis*o;
+    float f=cap(p,j0,j1,rr*1.06,rr*.92);
+    f=both(f,cap(p,j1,j2,rr*.92,rr*.82),.004);
+    f=both(f,cap(p,j2,j3,rr*.82,rr*.62),.004);
+    d=both(d,f,.006);
+  }
+  // Thumb: thenar at the palm's lower edge, curling down around the shaft,
+  // tip pressing the wood just below the index finger.
+  vec3 t0=c+w*.062+axis*.028;
+  vec3 t1=c+(w*.048+s*.014)+axis*.052;
+  vec3 t2=c+s*.044+axis*.058;
+  float th=both(cap(p,t0,t1,.0145,.0122),cap(p,t1,t2,.0122,.0098),.005);
+  d=both(d,th,.007);
+  return d;
+}
+
+// Left hand pressed flat on the pillar front. W is the wrist joint, u is the
+// finger direction in the pillar plane (aligned with the forearm), palm faces
+// +z into the pillar, thumb side is on the left (-u cross z).
+float hand_brace(vec3 p,vec3 W,vec3 u){
+  vec3 v=vec3(-u.y,u.x,0.); // thumb side across the palm
+  vec3 c=W+u*.052+vec3(0.,0.,.003);
+  // Wrist/carpals and heel of the palm.
+  float d=ell(p-W,vec3(.026,.026,.021));
+  d=both(d,cap(p,W,c,.026,.031),.016);
+  // Palm slab: 9.4cm long, 8.6cm across, 2.6cm thick, pressing on the wall.
+  d=both(d,oell(p-c,u,v,vec3(0.,0.,1.),vec3(.047,.043,.013)),.016);
+  // Four fingers of the LEFT hand: index on the thumb side (+v) out to the
+  // little finger (-v), with three real phalanges each and a slight fan.
+  for(int i=0;i<4;i++){
+    float fi=float(i);
+    float sv=(.033-fi*.022);
+    float lenf=fi<.5?.96:(fi<1.5?1.06:(fi<2.5?1.0:.80));
+    float rr=fi<.5?.0098:(fi<1.5?.0102:(fi<2.5?.0094:.0082));
+    float fan=.12-fi*.085;
+    vec3 dir=normalize(u+v*fan);
+    vec3 b=c+u*.040+v*sv+vec3(0.,0.,.003);
+    vec3 j1=b+dir*(.042*lenf)+vec3(0.,0.,.001);
+    vec3 j2=j1+dir*(.027*lenf)+vec3(0.,0.,.002);
+    vec3 j3=j2+dir*(.020*lenf)+vec3(0.,0.,.004);
+    float f=cap(p,b,j1,rr*1.06,rr*.94);
+    f=both(f,cap(p,j1,j2,rr*.94,rr*.84),.0035);
+    f=both(f,cap(p,j2,j3,rr*.84,rr*.66),.0035);
+    d=both(d,f,.0045);
+  }
+  // Thumb spread wide from the index, pressing the wall on the upper-left.
+  vec3 t0=c-u*.014+v*.028+vec3(0.,0.,.003);
+  vec3 t1=c+u*.004+v*.058+vec3(0.,0.,.004);
+  vec3 t2=c+u*.010+v*.084+vec3(0.,0.,.005);
+  vec3 t3=c+u*.002+v*.102+vec3(0.,0.,.006);
+  float th=both(cap(p,t0,t1,.0145,.0125),both(cap(p,t1,t2,.0125,.0108),cap(p,t2,t3,.0108,.0088),.0045),.005);
+  d=both(d,th,.007);
+  return d;
+}
+
 float printer_d(vec3 p){
   PART=1.;
-  // Fuller draped hakama trousers & pleated skirt.
-  float legs=min(cap(p,HIP+vec3(.08,-.02,-.06),LKNEE,.13,.092),cap(p,LKNEE,LFOOT+vec3(0.,.03,0.),.092,.068));
-  float rleg=min(cap(p,HIP+vec3(-.08,-.02,.06),RKNEE,.13,.092),cap(p,RKNEE,RFOOT+vec3(0.,.03,0.),.092,.068));
-  float d=min(legs,rleg);
-  float pleat=.0045*sin(atan(p.z-HIP.z,p.x-HIP.x)*16.);
-  float skirt=ell(p-HIP-vec3(.01,-.14,0.),vec3(.23,.30,.27))+pleat;
-  float torso=cap(p,HIP+vec3(0.,.06,0.),CHEST+vec3(0.,.04,0.),.21,.24);
-  float chest_e=ell(p-CHEST,vec3(.20,.19,.27));
-  d=both(d,both(skirt,both(torso,chest_e,.05),.05),.04);
-  // 3D overlapping samue V-collar lapels on the chest.
-  float lap_r=cap(p,CHEST+vec3(.13,.15,-.10),CHEST+vec3(.235,-.04,.025),.032,.024);
-  float lap_l=cap(p,CHEST+vec3(.13,.15,.10),CHEST+vec3(.228,-.02,-.015),.030,.022);
-  d=both(d,min(lap_r,lap_l),.018);
-  // Fuller draped samue upper sleeves cuffed neatly above forearms.
-  float rsl=cap(p,RSH,REL,.125,.084);
-  float lsl=cap(p,LSH,LEL,.125,.084);
-  float rfa=cap(p,REL,mix(REL,GRIP,.68),.066,.050);
-  float lfa=cap(p,LEL,mix(LEL,LHAND,.68),.066,.050);
-  d=both(d,min(both(rsl,rfa,.025),both(lsl,lfa,.025)),.035);
+  // Pelvis, ribcage, upper back and sloping shoulders in one draped torso.
+  float pelvis=ell(p-HIP-vec3(0.,-.03,0.),vec3(.180,.165,.195));
+  float torso=cap(p,HIP+vec3(0.,.05,0.),CHEST+vec3(-.01,-.02,0.),.172,.200);
+  float chest_e=ell(p-CHEST-vec3(.0,-.015,0.),vec3(.185,.190,.220));
+  float back=ell(p-CHEST-vec3(-.055,.035,.01),vec3(.125,.160,.165));
+  float trap=min(cap(p,CHEST+vec3(.0,.115,0.),RSH+vec3(0.,-.012,0.),.082,.090),
+                 cap(p,CHEST+vec3(.0,.115,0.),LSH+vec3(0.,-.012,0.),.082,.090));
+  float trunk=both(both(pelvis,torso,.05),both(chest_e,back,.05),.05);
+  trunk=both(trunk,trap,.045);
+  // Samue jacket skirt hanging from the obi with soft pleats.
+  float pleat=.0065*sin(atan(p.z-HIP.z,p.x-HIP.x)*14.+.6);
+  float skirt=cap(p,HIP+vec3(0.,.04,0.),HIP+vec3(.005,-.20,0.),.180,.200)+pleat;
+  trunk=both(trunk,skirt,.045);
+  // Pleated hakama legs falling to the ankles.
+  float rleg=both(cap(p,HIP+vec3(-.08,-.04,.06),RKNEE,.145,.126),cap(p,RKNEE,RFOOT+vec3(-.005,.085,0.),.126,.094),.03)+pleat*.75;
+  float lleg=both(cap(p,HIP+vec3(.08,-.04,-.06),LKNEE,.145,.126),cap(p,LKNEE,LFOOT+vec3(-.005,.085,0.),.126,.094),.03)+pleat*.75;
+  float d=both(trunk,both(rleg,lleg,.025),.045);
+  // Overlapping samue lapels on the chest.
+  float lap_r=cap(p,CHEST+vec3(.112,.145,-.095),CHEST+vec3(.210,.000,.015),.030,.022);
+  float lap_l=cap(p,CHEST+vec3(.112,.145,.095),CHEST+vec3(.207,.010,-.020),.029,.021);
+  d=both(d,min(lap_r,lap_l),.020);
+  // Right wrist sits 11.8cm behind the shaft along the hand axis (matching hand_grip).
+  vec3 haxis=normalize(GRIP-LTIP);
+  vec3 hwv=REL-GRIP; hwv-=haxis*dot(hwv,haxis); hwv=length(hwv)>.0001?normalize(hwv):vec3(-1.,0.,0.);
+  vec3 wristR=GRIP+hwv*.118;
+  // Wide sleeves with a hanging drape below each upper arm, cuffed above the wrist.
+  float rsh=ell(p-RSH,vec3(.105,.100,.098));
+  float lsh=ell(p-LSH,vec3(.105,.100,.098));
+  float rus=both(cap(p,RSH,REL,.098,.082),ell(p-mix(RSH,REL,.62)-vec3(.012,.072,.012),vec3(.080,.090,.074)),.032);
+  float lus=both(cap(p,LSH,LEL,.098,.082),ell(p-mix(LSH,LEL,.62)-vec3(.012,.072,-.012),vec3(.080,.090,.074)),.032);
+  float rfs=cap(p,REL,mix(REL,wristR,.58),.074,.060);
+  float lfs=cap(p,LEL,mix(LEL,LHAND,.60),.074,.060);
+  float arms=min(both(both(rsh,rus,.040),rfs,.028),both(both(lsh,lus,.040),lfs,.028));
+  d=both(d,arms,.038);
 
-  // Crimson obi waist sash + tied musubi knot + hanging tail on the back-left.
-  float obi=ell(p-HIP-vec3(.02,.12,-.01),vec3(.222,.088,.262));
-  float knot_o=ell(p-HIP-vec3(-.21,.12,-.04),vec3(.075,.068,.11));
-  float tail_o=cap(p,HIP+vec3(-.22,.10,-.04),HIP+vec3(-.28,-.16,-.08),.042,.028);
-  float obi_d=both(both(obi,knot_o,.02),tail_o,.018);
-  if(obi_d<d){d=obi_d;PART=2.;}
+  // Crimson obi waist sash, musubi knot and two swaying tails.
+  float obi_d=ell(p-HIP-vec3(.015,.118,0.),vec3(.205,.082,.228));
+  float knot_o=ell(p-HIP-vec3(-.185,.112,-.055),vec3(.070,.060,.095));
+  float sw=sin(T*1.7)*.015+sin(T*2.9)*.006+DROP*.030;
+  float tail1=cap(p,HIP+vec3(-.200,.100,-.040),HIP+vec3(-.268-sw,-.165,-.095),.040,.027);
+  float tail2=cap(p,HIP+vec3(-.198,.098,-.028),HIP+vec3(-.244+sw*.6,-.110,-.015),.035,.023);
+  float obi=both(both(obi_d,knot_o,.02),min(tail1,tail2),.018);
+  if(obi<d){d=obi;PART=2.;}
 
-  // Warm skin: neck, head, brow, nose, chin, ear, bare wrists & sculpted gripping hands.
-  float nk=cap(p,CHEST+vec3(.02,.10,0.),HEAD+vec3(-.01,-.08,0.),.072,.064);
-  float hd=ell(p-HEAD,vec3(.125,.148,.115));
-  float brow=ell(p-HEAD-vec3(.10,.032,0.),vec3(.032,.018,.075));
-  float chin=ell(p-HEAD-vec3(.082,-.098,0.),vec3(.048,.038,.055));
-  float ns=ell(p-HEAD-vec3(.128,-.008,0.),vec3(.034,.026,.022));
-  float ear=ell(p-HEAD-vec3(-.01,-.01,-.112),vec3(.020,.032,.016));
-  float rwr=cap(p,mix(REL,GRIP,.64),GRIP,.040,.036);
-  float lwr=cap(p,mix(LEL,LHAND,.64),LHAND,.040,.036);
-  // Wrapped fist & thumb gripping the vertical drop-handle; curved palm bracing pillar.
-  float rfist=both(ell(p-GRIP,vec3(.058,.048,.052)),cap(p,GRIP+vec3(-.02,.042,-.035),GRIP+vec3(.035,.046,.018),.020,.016),.012);
-  float lpalm=both(ell(p-LHAND,vec3(.046,.056,.042)),cap(p,LHAND+vec3(.02,.042,.015),LHAND+vec3(.04,.065,-.012),.018,.014),.012);
-  float face_d=both(nk,both(both(hd,brow,.015),both(chin,min(ns,ear),.016),.016),.018);
-  float skin_d=min(face_d,min(min(rwr,lwr),min(rfist,lpalm)));
+  // Sculpted head, neck, forearms and hands (warm skin).
+  vec3 q=hq(p);
+  float skull=ell(q-vec3(-.004,.018,0.),vec3(.104,.112,.097));
+  float face=ell(q-vec3(.018,-.030,0.),vec3(.086,.096,.083));
+  float jaw=ell(q-vec3(.036,-.090,0.),vec3(.058,.045,.058));
+  vec3 qz=q; qz.z=abs(qz.z);
+  float cheek=ell(qz-vec3(.058,-.010,.054),vec3(.034,.030,.024));
+  float browr=ell(q-vec3(.086,.040,0.),vec3(.026,.017,.068));
+  float bridge=cap(q,vec3(.088,.036,0.),vec3(.126,-.008,0.),.0115,.0165);
+  float ntip=ell(q-vec3(.136,-.019,0.),vec3(.021,.017,.019));
+  float nwing=ell(qz-vec3(.121,-.026,.014),vec3(.014,.011,.012));
+  float lips=ell(q-vec3(.106,-.056,0.),vec3(.017,.013,.028));
+  float jawl=cap(qz,vec3(-.020,-.055,.072),vec3(.045,-.092,.050),.030,.026);
+  float ear=both(ell(qz-vec3(-.012,-.004,.098),vec3(.019,.031,.011)),
+                 cap(qz,vec3(-.020,-.030,.105),vec3(-.020,.020,.105),.006,.007),.008);
+  float head=both(skull,face,.035);
+  head=both(head,jaw,.028);
+  head=both(head,cheek,.022);
+  head=both(head,browr,.018);
+  head=both(head,both(bridge,ntip,.012),.014);
+  head=both(head,nwing,.008);
+  head=both(head,lips,.010);
+  head=both(head,jawl,.030);
+  head=both(head,ear,.010);
+
+  vec3 neckA=CHEST+vec3(.0,.100,0.), neckB=HEAD+vec3(-.020,-.072,0.);
+  float neck=both(cap(p,neckA,neckB,.064,.052),ell(p-mix(neckA,neckB,.45)-vec3(.010,0.,0.),vec3(.055,.060,.055)),.025);
+  float headneck=both(head,neck,.030);
+
+  float rarm=cap(p,mix(REL,wristR,.58),wristR,.050,.034);
+  float larm=cap(p,mix(LEL,LHAND,.58),LHAND,.050,.034);
+  // Brace hand fingers point in the pillar plane along the forearm, blended
+  // toward vertical (a natural ~45deg wrist extension instead of a 90deg kink).
+  vec3 fL=normalize(LHAND-LEL);
+  vec3 uL=normalize(mix(normalize(vec3(fL.x,fL.y,0.)),vec3(0.,1.,0.),.50));
+  float rh=hand_grip(p,GRIP,haxis,REL);
+  float lh=hand_brace(p,LHAND,uL);
+  float skin_d=both(headneck,min(min(rarm,larm),min(rh,lh)),.024);
   if(skin_d<d){d=skin_d;PART=3.;}
 
-  // Dark hair & chonmage topknot.
-  float hr=max(ell(p-HEAD-vec3(-.018,.022,0.),vec3(.134,.152,.124)),HEAD.y-.04-p.y+.055*clamp((p.x-HEAD.x)/.12,0.,1.));
-  float knot=ell(p-HEAD-vec3(-.04,.19,.01),vec3(.052,.046,.042));
-  float hair_d=min(hr,knot);
-  if(hair_d<d){d=hair_d;PART=4.;}
+  // Dark hair with clear hairline, sideburns and chonmage topknot.
+  float haircut=q.x-(.066-.48*(q.y-.040));
+  float hair=ell(q-vec3(-.016,.026,0.),vec3(.110,.118,.104));
+  hair=max(hair,haircut);
+  float burn=cap(qz,vec3(-.006,.060,.094),vec3(.002,-.012,.090),.015,.008);
+  hair=both(hair,burn,.010);
+  float kbase=ell(q-vec3(-.026,.148,0.),vec3(.032,.024,.030));
+  float kbun=ell(q-vec3(-.052,.186,.004),vec3(.050,.040,.037));
+  hair=both(hair,both(kbase,kbun,.020),.018);
+  if(hair<d){d=hair;PART=4.;}
 
-  // Pale hachimaki headband, hair tie band, fluttering ribbons & inner juban collar.
-  vec3 hb=p-HEAD-vec3(0.,.06,0.);
-  float band=max(abs(length(hb.xz*vec2(.92,1.04))-.132)-.013,abs(hb.y)-.024);
-  float htie=max(abs(length((p-HEAD-vec3(-.04,.16,.01)).xz)-.038)-.008,abs(p.y-HEAD.y-.16)-.012);
-  float flut=sin(T*2.4)*.012;
-  float rib1=cap(p,HEAD+vec3(-.13,.04,.01),HEAD+vec3(-.27,-.05+flut,.05),.016,.009);
-  float rib2=cap(p,HEAD+vec3(-.13,.03,-.01),HEAD+vec3(-.25,-.10-flut,-.04),.015,.008);
-  float juban=cap(p,CHEST+vec3(.115,.17,-.072),CHEST+vec3(.215,.045,.008),.026,.020);
-  float hb_d=min(min(min(band,htie),juban),min(rib1,rib2));
+  // Pale hachimaki band with knot and fluttering tails, plus inner juban collar.
+  float rr=length(vec2(q.x/1.05,q.z));
+  float band=max(abs(rr-.105)-.0105,abs(q.y-(.062-.10*q.x))-.0225);
+  float bkn=ell(q-vec3(-.108,.070,-.030),vec3(.026,.024,.030));
+  float fl=sin(T*2.7)*.020+.012*sin(T*4.1)+DROP*.012;
+  float fl2=sin(T*2.3+.9)*.018+.010*sin(T*3.7)+DROP*.010;
+  // Two drooping, wavy ribbon tails trailing behind the head.
+  vec3 r1a=vec3(-.128,.066,-.030);
+  vec3 r1b=vec3(-.212,.028+fl*.45,-.048);
+  vec3 r1c=vec3(-.305,-.075+fl,-.066);
+  vec3 r2a=vec3(-.126,.052,-.040);
+  vec3 r2b=vec3(-.200,-.012-fl2*.5,-.074);
+  vec3 r2c=vec3(-.276,-.110-fl2,-.104);
+  float rb1=min(cap(q,r1a,r1b,.015,.011),cap(q,r1b,r1c,.011,.0055));
+  float rb2=min(cap(q,r2a,r2b,.0145,.010),cap(q,r2b,r2c,.010,.005));
+  float jb1=cap(p,CHEST+vec3(.128,.150,-.082),CHEST+vec3(.226,.048,.004),.024,.018);
+  float jb2=cap(p,CHEST+vec3(.128,.150,.082),CHEST+vec3(.222,.054,-.004),.024,.018);
+  float hb_d=min(min(min(band,bkn),min(rb1,rb2)),min(jb1,jb2));
   if(hb_d<d){d=hb_d;PART=5.;}
 
-  // Dark tabi footwear resting flush on y = -0.92.
-  float f1=ell(p-LFOOT,vec3(.125,.042,.068));
-  float f2=ell(p-RFOOT,vec3(.125,.042,.068));
-  float ft_d=min(f1,f2);
+  // Tabi socks and waraji sandals planted on the tatami.
+  float ft_d=min(foot_d(p,LFOOT,.10),foot_d(p,RFOOT,.26));
   if(ft_d<d){d=ft_d;PART=6.;}
 
   return d*.88;
@@ -329,20 +514,65 @@ float map(vec3 p){
 float map_occl(vec3 p){
   vec3 q=p-PC;
   float d=min(bed_d(q),frame_d(q));
+  if(length(p-PC)<2.35){d=min(d,min(nib_d(q),screw_d(p)));}
   if(length(p-vec3(-.98,.08,-.24))<1.85)d=min(d,printer_d(p));
   if(length(p-vec3(SC.x,-.64,SC.z))<.90)d=min(d,props_d(p));
+  vec3 pq; float psc;
+  if(length(p-vec3(1.5,.5,.1))<1.5)d=min(d,pages_d(p,pq,psc));
   return d;
 }
 
 float softsh(vec3 ro,vec3 rd){
-  float res=1.,t=.12;
+  float res=1.,t=.10;
   for(int i=0;i<6;i++){
     float h=map_occl(ro+rd*t);
-    res=min(res,clamp(6.*h/t,0.,1.));
-    t+=clamp(h,.09,.38);
-    if(t>3.2||res<.02)break;
+    res=min(res,clamp(5.*h/t,0.,1.));
+    t+=clamp(h,.07,.34);
+    if(t>3.3||res<.02)break;
   }
-  return clamp(res,.18,1.);
+  return clamp(res,.14,1.);
+}
+
+// Soft shadow on the objects themselves, from the warm key light.
+float castsh(vec3 p,vec3 n){
+  vec3 l=normalize(vec3(-.58,.62,-.70));
+  float res=1.,t=.09;
+  for(int i=0;i<6;i++){
+    float h=map_occl(p+n*.04+l*t);
+    res=min(res,clamp(6.*h/t,0.,1.));
+    t+=clamp(h,.08,.36);
+    if(t>2.8||res<.03)break;
+  }
+  return mix(.42,1.,res);
+}
+
+// Micro surface relief: bends the shading normal with anisotropic noise.
+vec3 bump(vec3 p,vec3 n,vec3 freq,float amp){
+  vec3 q=p*freq;
+  vec3 g=vec3(n2(q.yz),n2(q.zx+vec2(11.,3.)),n2(q.xy+vec2(5.,17.)))-.5;
+  return normalize(n-amp*(g-n*dot(g,n)));
+}
+
+// Warm lantern on the left, sunset spill through the doorway behind, cool sky fill.
+vec3 lit(vec3 p,vec3 n,vec3 d,vec3 alb,float rough,float spec,float ao,float sh){
+  vec3 lp=vec3(-2.1,2.3,-.45);
+  vec3 l=normalize(vec3(-.58,.62,-.70));
+  float dist=length(lp-p);
+  float att=1.18/(1.+dist*dist*.05);
+  float dif=max(dot(n,l),0.);
+  vec3 h=normalize(l-d);
+  float e=mix(160.,7.,rough);
+  float sp=pow(max(dot(n,h),0.),e)*(1.-rough)*spec;
+  vec3 c=alb*(vec3(1.,.76,.50)*dif*att*sh*1.28
+    +vec3(.37,.25,.15)*ao*(.58+.42*n.y)
+    +vec3(.18,.21,.29)*ao*(.42-.42*n.y));
+  c+=vec3(1.,.84,.58)*sp*att*sh*ao;
+  vec3 rl=normalize(vec3(.30,.42,1.));
+  float rd=max(dot(n,rl),0.);
+  c+=alb*vec3(1.,.44,.25)*rd*.34*ao*sh;
+  float fr=pow(1.-max(dot(n,-d),0.),4.);
+  c+=vec3(1.,.52,.30)*fr*mix(.25,.75,rd)*spec*.25*ao;
+  return c;
 }
 
 vec3 skin(vec3 p,vec3 d,float t){
@@ -373,9 +603,9 @@ vec3 skin(vec3 p,vec3 d,float t){
       float seam=1.-smoothstep(0.,.022,edge);
       float bev=1.-smoothstep(.022,.055,edge);
       float gr=fb2(vec2(p.x*2.2,p.z*28.));
-      col=mix(vec3(.11,.06,.04),vec3(.25,.135,.082),smoothstep(.22,.78,gr));
+      col=mix(vec3(.14,.075,.045),vec3(.30,.16,.092),smoothstep(.22,.78,gr));
       col*=1.+.12*bev;
-      col=mix(col,vec3(.035,.018,.012),seam*.72);
+      col=mix(col,vec3(.04,.02,.012),seam*.72);
       float sheen=.14*pow(max(dot(reflect(d,n),normalize(vec3(.18,.42,.9))),0.),16.);
       col+=vec3(.95,.65,.40)*sheen;
     }else{
@@ -388,8 +618,11 @@ vec3 skin(vec3 p,vec3 d,float t){
       float aa=exp(-t*.09);
       float thread=.5+.5*sin((alt>.5?p.x:p.z)*165.)*aa;
       float cross_t=.5+.5*sin((alt>.5?p.z:p.x)*42.)*aa;
-      vec3 straw=mix(vec3(.27,.23,.125),vec3(.48,.40,.22),smoothstep(.20,.84,wv*.62+thread*.28+cross_t*.10));
-      straw*=.88+.18*h1(vec3(id,7.));
+      // Sun-bleached rush: warmer ochre rather than green.
+      vec3 straw=mix(vec3(.36,.27,.135),vec3(.64,.50,.26),smoothstep(.20,.84,wv*.60+thread*.30+cross_t*.10));
+      straw*=.86+.20*h1(vec3(id,7.));
+      // Individual rushes catch the lantern unevenly.
+      straw*=.92+.12*sin((alt>.5?p.z:p.x)*165.+wv*7.)*aa;
       float bx=min(fr.x,1.-fr.x)*1.95;
       float bz=min(fr.y,1.-fr.y)*1.05;
       float bmin=min(bx,bz);
@@ -397,217 +630,362 @@ vec3 skin(vec3 p,vec3 d,float t){
       float hseam=1.-smoothstep(0.,.008,bmin);
       vec2 bp=bx<bz?vec2(bmin*52.,p.z*14.):vec2(bmin*52.,p.x*14.);
       float dia=abs(fract(bp.x+bp.y)-.5)+abs(fract(bp.x-bp.y)-.5);
-      vec3 border=mix(vec3(.065,.07,.105),vec3(.18,.15,.14),(1.-smoothstep(.12,.22,dia))*aa*.55);
+      vec3 border=mix(vec3(.05,.055,.095),vec3(.17,.13,.13),(1.-smoothstep(.12,.22,dia))*aa*.55);
       col=mix(straw,border,heri);
-      col=mix(col,vec3(.025,.025,.035),hseam*.72);
+      col=mix(col,vec3(.02,.02,.03),hseam*.72);
+      // Raised cloth edge of the heri border.
+      col*=1.+.10*(1.-smoothstep(.056,.068,bmin))*smoothstep(.046,.05,bmin);
     }
     // Warm overhead lantern pool + subtle twilight spill from the open bay.
     float lpool=exp(-length(p.xz-vec2(-2.2,.6))*.36);
     float bay=exp(-sq((p.x+.2)/2.8))*smoothstep(-1.,6.,p.z);
-    col*=.42+.68*lpool+.28*bay;
-    col+=vec3(1.,.64,.30)*lpool*.18;
-    // Real soft raymarched shadow from the warm lantern + contact AO under press, printer & side stand.
-    float rsh=(p.x>-1.7&&p.x<3.4&&p.z>-1.0&&p.z<2.2)?softsh(p+n*.03,normalize(vec3(-2.1,2.3,-.45)-p)):1.;
-    float s_press=exp(-dot((p.xz-PC.xz)*vec2(.85,1.25),(p.xz-PC.xz)*vec2(.85,1.25))*1.6);
-    float s_pl=exp(-dot(p.xz-LFOOT.xz,p.xz-LFOOT.xz)*15.);
-    float s_pr=exp(-dot(p.xz-RFOOT.xz,p.xz-RFOOT.xz)*15.);
-    float s_pb=exp(-dot((p.xz-HIP.xz)*vec2(1.4,1.2),(p.xz-HIP.xz)*vec2(1.4,1.2))*3.0);
-    float s_st=exp(-dot((p.xz-SC.xz)*vec2(1.8,2.2),(p.xz-SC.xz)*vec2(1.8,2.2))*2.4);
-    float ao_sh=clamp(.52*s_press+.46*s_pl+.46*s_pr+.28*s_pb+.44*s_st,0.,.70);
-    col*=(1.-ao_sh)*mix(.48,1.,rsh);
-    // Impression cyan bounce glow radiating across the tatami when stamping.
-    col+=HALO*.38*IMP*exp(-length(p.xz-PC.xz)*.95);
+    col*=.62+.52*lpool+.24*bay;
+    col+=vec3(1.,.64,.30)*lpool*.14;
+    // Real soft shadow from the warm lantern, with the platen and drifting pages included.
+    float rsh=(p.x>-2.6&&p.x<3.8&&p.z>-1.2&&p.z<4.4)?softsh(p+n*.03,normalize(vec3(-.58,.62,-.70))):1.;
+    rsh=clamp(rsh,0.,1.);
+    // Tight contact AO under press, printer & side stand.
+    float s_press=exp(-dot((p.xz-PC.xz)*vec2(.85,1.25),(p.xz-PC.xz)*vec2(.85,1.25))*2.4);
+    float s_pl=exp(-dot(p.xz-LFOOT.xz,p.xz-LFOOT.xz)*18.);
+    float s_pr=exp(-dot(p.xz-RFOOT.xz,p.xz-RFOOT.xz)*18.);
+    float s_pb=exp(-dot((p.xz-HIP.xz)*vec2(1.4,1.2),(p.xz-HIP.xz)*vec2(1.4,1.2))*3.6);
+    float s_st=exp(-dot((p.xz-SC.xz)*vec2(1.8,2.2),(p.xz-SC.xz)*vec2(1.8,2.2))*3.2);
+    float ao_sh=clamp(.30*s_press+.42*s_pl+.42*s_pr+.20*s_pb+.38*s_st,0.,.55);
+    col*=(1.-ao_sh)*mix(.30,1.,rsh);
+    // Sunset streaming through the doorway: long soft shadows toward the viewer.
+    float rsh2=(p.x>-2.6&&p.x<3.8&&p.z>-1.2&&p.z<4.6)?softsh(p+n*.03,normalize(vec3(.22,.42,1.))):1.;
+    float spill=exp(-sq((p.x-1.1)/1.5))*smoothstep(-.5,4.5,p.z)*.28;
+    col+=vec3(1.,.52,.28)*spill*mix(.16,1.,rsh2);
+    col*=mix(.62,1.,rsh2);
+    // Brief warm glint across the tatami at the moment of impression.
+    col+=HALO*.30*IMP*exp(-length(p.xz-PC.xz)*1.05);
     float fog=smoothstep(6.,22.,t);
     return mix(col,vec3(.09,.055,.045),fog*.35);
   }
 
   vec3 n=nor(p);
   vec3 KL=normalize(vec3(-.55,.65,-.55));
-  float ao2=.5*clamp(map(p+n*.05)/.05,0.,1.)+.5*clamp(map(p+n*.18)/.18,0.,1.);
+  float ao2=.45*clamp(map(p+n*.05)/.05,0.,1.)+.35*clamp(map(p+n*.16)/.16,0.,1.)+.20*clamp(map(p+n*.34)/.34,0.,1.);
+  float sh=castsh(p,n);
 
   // 8: Workshop props — cedar print stand, stacked washi sheets & crimson shu ink pot.
   if(m>7.5){
-    float dif=max(dot(n,KL),0.);
-    float rim=pow(1.-max(dot(n,-d),0.),2.6);
     if(ppart<1.5){
       float gr=fb2(p.y>-.65?vec2(p.x*16.,p.z*26.):vec2(p.x*22.,p.y*12.));
-      vec3 wd=mix(vec3(.16,.08,.045),vec3(.30,.16,.09),smoothstep(.20,.82,gr));
-      return wd*(.30+.85*dif)*(.50+.50*ao2)+vec3(1.,.72,.44)*rim*.18;
+      vec3 wd=mix(vec3(.22,.115,.06),vec3(.42,.235,.125),smoothstep(.20,.82,gr));
+      vec3 nb=bump(p,n,p.y>-.65?vec3(6.,30.,30.):vec3(30.,30.,6.),.05);
+      return lit(p,nb,d,wd,.5,.35,ao2,sh);
     }else if(ppart<2.5){
-      vec3 paper=vec3(.88,.82,.72)*(.92+.10*fb2(p.xz*42.));
-      float aa=exp(-t*.08);
+      vec3 paper=vec3(.86,.78,.64)*(.90+.12*fb2(p.xz*42.)+.05*fb2(p.xz*140.));
+      float aa=exp(-t*.10);
       if(n.y<.7)paper*=.80+.20*sin(p.y*280.)*aa;
-      vec3 c=paper*(.34+.78*dif)*(.55+.45*ao2);
+      vec3 nb=bump(p,n,vec3(70.),.03);
+      vec3 c=lit(p,nb,d,paper,.9,.08,ao2,sh);
       if(n.y>.7){
         vec2 su=p.xz-vec2(SC.x-.07,SC.z);
-        float brd=abs(max(abs(su.x)-.13,abs(su.y)-.095))-.006;
-        return etch(c,brd,t,.95+.65*PGLOW);
+        float brd=abs(max(abs(su.x)-.13,abs(su.y)-.095))-.005;
+        float l1=bar(su-vec2(-.03,.055),vec2(.078,.006));
+        float l2=bar(su-vec2(-.045,.025),vec2(.063,.006));
+        float l3=bar(su-vec2(-.025,-.005),vec2(.083,.006));
+        float l4=bar(su-vec2(-.055,-.035),vec2(.053,.006));
+        float seal=length(su-vec2(.088,.060))-.015;
+        float ink=1.-smoothstep(.002,.006,min(brd,min(min(l1,l2),min(l3,l4))));
+        c=mix(c,c*.30,ink*.80);
+        c=mix(c,vec3(.55,.09,.08)*.75,1.-smoothstep(.003,.009,seal));
       }
       return c;
     }
-    vec3 lac=vec3(.50,.05,.07);
-    if(p.y>-.555&&length(p.xz-vec2(SC.x+.18,SC.z+.01))<.036)lac=vec3(.04,.025,.03);
-    float spc=pow(max(dot(reflect(d,n),KL),0.),42.);
-    return lac*(.28+.90*dif)*(.52+.48*ao2)+vec3(1.,.86,.78)*spc*.55+vec3(1.,.70,.42)*rim*.22;
+    float inwell=(p.y>-.555&&length(p.xz-vec2(SC.x+.18,SC.z+.01))<.036)?1.:0.;
+    vec3 lac=mix(vec3(.46,.04,.055),vec3(.035,.022,.028),inwell);
+    vec3 nb=bump(p,n,vec3(34.),mix(.03,.015,inwell));
+    return lit(p,nb,d,lac,mix(.20,.08,inwell),mix(1.0,.9,inwell),ao2,sh);
   }
 
-  // 7: HD Master printer (shokunin).
+  // 7: Master printer (shokunin) — skin, kasuri indigo, silk obi, tabi & waraji.
   if(m>6.5){
-    vec3 S=normalize(vec3(.35,.35,.95));
-    float dif=max(dot(n,KL),0.);
-    float rim=pow(1.-max(dot(n,-d),0.),2.6);
-    vec3 base=vec3(.11,.135,.22);
+    vec3 base=vec3(.10,.135,.22);
+    float rough=.82,spec=.10;
+    float eyeHi=0.;
     if(part<1.5){
-      // Finer aizome kasuri linen weave.
-      float weave=.86+.24*fb2(p.xy*64.+p.z*38.);
-      base=vec3(.10,.13,.22)*weave;
-      float eri=smoothstep(CHEST.y-.04,CHEST.y+.10,p.y)*(1.-smoothstep(.03,.09,abs(p.x-CHEST.x-.08)))*(1.-smoothstep(.04,.24,abs(p.z-CHEST.z)));
-      base=mix(base,vec3(.88,.84,.76),eri*.72);
+      // Aizome indigo linen with a soft weave and sparse white kasuri flecks.
+      float weave=.80+.26*fb2(vec2(p.x*82.+p.z*60.,p.y*92.));
+      base=vec3(.068,.094,.172)*weave;
+      vec2 kq=vec2((p.x+p.z)*112.,p.y*96.);
+      vec2 ki=floor(kq),kf=fract(kq)-.5;
+      float kf1=step(.90,h1(vec3(ki,2.)))*smoothstep(.26,.06,abs(kf.x))*smoothstep(.30,.08,abs(kf.y));
+      vec2 kq2=kq*1.8+vec2(3.1,7.7);
+      vec2 ki2=floor(kq2),kf2=fract(kq2)-.5;
+      float kf2m=step(.91,h1(vec3(ki2,5.)))*smoothstep(.24,.05,abs(kf2.x))*smoothstep(.28,.07,abs(kf2.y));
+      float kfade=exp(-t*.075);
+      base=mix(base,vec3(.46,.52,.60),(kf1*.30+kf2m*.20)*(.55+.45*weave)*kfade);
+      // Large soft folds bending the shading normal, with deep creases in the cloth.
+      vec3 fl=vec3(sin(p.y*17.+p.x*9.),sin(p.z*13.+p.y*21.),sin(p.x*15.+p.z*10.));
+      n=normalize(n+.11*(fl-n*dot(fl,n)));
+      n=bump(p,n,vec3(96.,72.,96.),.046);
+      float fsh=.5+.5*sin(p.y*23.+p.x*11.+p.z*7.);
+      base*=mix(.80,1.06,fsh);
+      // Darker gathers under the obi and in the elbow/knee creases.
+      float crease=exp(-sq((p.y-(HIP.y+.02))/.05))*.16
+        +exp(-sq((p.x-REL.x)/.06)-sq((p.y-REL.y)/.06))*.16
+        +exp(-sq((p.x-LEL.x)/.06)-sq((p.y-LEL.y)/.06))*.16;
+      base*=1.-min(crease,.42);
+      // Subtle hem band on the hakama.
+      float hem=exp(-sq((p.y-(HIP.y-.20))/.028));
+      base=mix(base,base*.72,hem*.45);
+      rough=.86; spec=.14;
     }else if(part<2.5){
-      base=vec3(.52,.075,.11);
-      float stripe=1.-smoothstep(.006,.016,abs(p.y-(HIP.y+.12)));
-      float geo=.5+.5*sin(p.z*56.)*sin(p.y*56.);
-      base=mix(base,vec3(.92,.70,.32),stripe*(.54+.26*geo));
+      // Crimson silk obi with woven gold float pattern.
+      base=vec3(.44,.042,.068);
+      float pat=.5+.5*sin(p.z*52.+p.y*22.)*sin(p.y*60.-p.z*14.);
+      float stripe=1.-smoothstep(.005,.014,abs(p.y-(HIP.y+.12)));
+      base=mix(base,vec3(.86,.62,.28),stripe*(.40+.28*pat));
+      n=normalize(n+.045*sin(p.z*26.+p.y*9.)*vec3(0.,0.,1.));
+      n=bump(p,n,vec3(120.,120.,60.),.032);
+      rough=.34; spec=.46;
     }else if(part<3.5){
-      float wrap=clamp((dot(n,KL)+.35)/1.35,0.,1.);
-      base=mix(vec3(.64,.40,.30),vec3(.78,.56,.44),wrap);
-      // Subtle eye & brow shadow accent on the profile facing the press.
-      if(p.x>HEAD.x+.06){
-        float eye_m=1.-smoothstep(.008,.018,length(vec2(p.y-(HEAD.y+.012),p.z-(HEAD.z-.048))));
-        float brow_m=1.-smoothstep(.006,.014,abs(p.y-(HEAD.y+.035)));
-        brow_m*=1.-smoothstep(.022,.058,abs(p.z-(HEAD.z-.045)));
-        base=mix(base,vec3(.16,.09,.08),clamp(eye_m*.65+brow_m*.50,0.,.72));
-      }
+      vec3 q=hq(p);
+      float wrap=clamp(dot(n,KL)*.5+.5,0.,1.);
+      base=mix(vec3(.55,.335,.25),vec3(.90,.63,.47),wrap);
+      // Warm blood beneath cheeks, nose, ears; lip tone.
+      float warm=exp(-length((q-vec3(.050,-.025,.050))*vec3(1.,1.4,1.))*9.)
+                +exp(-length(q-vec3(.128,-.020,0.))*22.)
+                +exp(-length(q-vec3(-.010,-.002,.098))*28.);
+      base=mix(base,vec3(.80,.40,.30),clamp(warm,0.,.5)*.45);
+      float lip=exp(-length((q-vec3(.108,-.058,0.))*vec3(1.,2.2,1.))*14.);
+      base=mix(base,vec3(.60,.26,.22),lip*.42);
+      // Stubble shadow on jaw, chin and upper lip.
+      float stub=smoothstep(.010,-.075,q.y)*smoothstep(-.02,.07,q.x)*(1.-smoothstep(.050,.088,length(q.z)));
+      stub*=.60+.40*fb2(vec2(q.x*150.,q.z*150.));
+      base=mix(base,vec3(.33,.28,.26),clamp(stub,0.,.42)*.55);
+      // Profile features on the side facing the press (+x), camera-side eye at z<0.
+      float prof=smoothstep(.02,.06,q.x);
+      vec2 ep=vec2(q.y-.013,q.z+.047);
+      float eye=1.-smoothstep(.0085,.016,length(ep*vec2(1.,1.5)));
+      float iris=1.-smoothstep(.0045,.008,length(ep-vec2(-.0015,.001)));
+      float lid=1.-smoothstep(.002,.0045,abs(q.y-.021-.12*(q.z+.047)));
+      lid*=1.-smoothstep(.016,.026,abs(q.z+.047));
+      float bz=q.z+.047;
+      float brw=(1.-smoothstep(.004,.009,abs(q.y-(.035+.0045*cos(bz*90.)))))*smoothstep(.028,.020,abs(bz));
+      base=mix(base,vec3(.17,.095,.08),clamp(eye*.60+lid*.34,0.,.8)*prof);
+      base=mix(base,vec3(.085,.045,.035),iris*.72*prof);
+      base=mix(base,vec3(.045,.030,.028),clamp(brw*.76,0.,.8)*prof);
+      eyeHi=(1.-smoothstep(.0012,.0032,length(ep-vec2(-.0025,-.003))))*.62*prof;
+      // Forehead creases, crow's feet and nasolabial line.
+      float crease=1.-smoothstep(.0015,.004,abs(q.y-.046-.14*q.x));
+      crease+=1.-smoothstep(.0015,.004,abs(q.y-.058-.10*q.x));
+      float crow=(1.-smoothstep(.0015,.004,abs(q.y-.012-.35*(q.z+.070))))*(1.-smoothstep(.004,.012,abs(q.z+.075)));
+      float nl=1.-smoothstep(.002,.005,abs(q.z+.045+.55*(q.y+.046)));
+      nl*=smoothstep(-.065,-.035,q.y)*(1.-smoothstep(-.015,.005,q.y));
+      base*=1.-clamp((crease*.28+crow*.25+nl*.30)*prof,0.,.5);
+      // Ear hollow and nostril shadow.
+      float earh=1.-smoothstep(.006,.012,length((q-vec3(-.010,-.002,.101))*vec3(1.6,1.,2.)));
+      base=mix(base,vec3(.30,.15,.12),earh*.55);
+      n=bump(p,n,vec3(70.),.018);
+      rough=.46; spec=.30;
     }else if(part<4.5){
-      base=vec3(.07,.06,.08);
+      vec3 q=hq(p);
+      base=vec3(.045,.036,.040);
+      // Strand highlights swept back toward the topknot.
+      float strands=fb2(vec2(q.z*130.+q.y*60.,q.x*40.+q.y*20.));
+      base=mix(base,vec3(.24,.17,.13),smoothstep(.55,.95,strands)*.38);
+      n=bump(p,n,vec3(110.,34.,110.),.07);
+      rough=.32; spec=.55;
     }else if(part<5.5){
-      base=vec3(.94,.89,.78);
+      // Woven cotton hachimaki and juban collar.
+      base=vec3(.86,.81,.68);
+      base*=.86+.20*fb2(vec2(p.y*140.,(p.x+p.z)*70.));
+      vec3 q=hq(p);
+      float fold=sin(q.x*40.+q.z*34.)*.5+.5;
+      base*=.86+.16*fold;
+      n=bump(p,n,vec3(130.,90.,130.),.04);
+      rough=.88; spec=.09;
     }else{
-      base=vec3(.08,.08,.10);
+      // Off-white linen tabi with woven straw waraji sole and straps.
+      base=vec3(.58,.545,.47)*(.86+.20*fb2(vec2(p.x*110.+p.z*60.,p.y*120.)));
+      float dirt=smoothstep(-.020,-.050,p.y+.86);
+      base=mix(base,vec3(.36,.31,.24),dirt*.35);
+      float near=p.z<-.19?1.:0.;
+      vec3 F=near>.5?LFOOT:RFOOT;
+      float yawF=near>.5?.10:.26;
+      vec3 qf=p-F; float cf=cos(yawF),sf=sin(yawF);
+      qf=vec3(qf.x*cf-qf.z*sf,qf.y,qf.x*sf+qf.z*cf);
+      float sole=1.-smoothstep(-.050,-.040,qf.y);
+      float st=min(1.-smoothstep(.012,.022,length((qf-vec3(.061,-.020,-.030))*vec3(1.4,1.2,1.6))),
+                   1.-smoothstep(.012,.022,length((qf-vec3(.061,-.020,.030))*vec3(1.4,1.2,1.6))));
+      st=max(st,1.-smoothstep(.010,.018,length((qf-vec3(.105,-.016,0.))*vec3(1.5,1.2,1.8))));
+      vec3 straw=vec3(.58,.44,.21)*(.76+.34*fb2(vec2(qf.x*140.,qf.z*140.)));
+      float sm=clamp(sole+st*.88,0.,1.);
+      base=mix(base,straw,sm);
+      n=bump(p,n,vec3(90.),.035);
+      rough=mix(.80,.62,sm); spec=mix(.10,.32,sm);
     }
-    vec3 c=base*(.26+.94*dif)*(.46+.54*ao2);
-    c+=vec3(1.,.72,.44)*rim*(.28+.72*max(dot(n,S),0.))*.48;
-    if(part>3.5&&part<4.5)c+=vec3(.95,.78,.55)*pow(max(dot(reflect(d,n),KL),0.),24.)*.38;
+    n=normalize(n);
+    vec3 c=lit(p,n,d,base,rough,spec,ao2,sh);
+    // Soft camera-side fill models the shadow side of cloth and face.
+    float fill=max(dot(n,normalize(vec3(.55,.12,-.83))),0.);
+    c+=base*vec3(.46,.36,.28)*fill*.36*ao2;
+    if(part>2.5&&part<3.5){
+      // Face kept readable in profile with a warm fill from the press side.
+      float faceFill=max(dot(n,normalize(vec3(.80,.10,-.55))),0.);
+      c=c*mix(.88,1.08,1.-sh)+base*vec3(1.,.72,.52)*faceFill*.30*ao2;
+      c+=base*vec3(1.,.68,.46)*.10*ao2;
+      c+=vec3(1.,.80,.50)*eyeHi;
+      c+=base*vec3(1.,.30,.18)*pow(max(dot(-d,normalize(vec3(.35,.25,1.))),0.),2.)*.20;
+    }
+    // Sunset rim along his back, shoulder and head edge (doorway behind, +z).
+    float rim2=pow(1.-max(dot(n,-d),0.),3.2)*max(dot(n,normalize(vec3(.15,.40,1.))),0.);
+    c+=vec3(1.,.48,.26)*rim2*.36;
+    // Warm bounce from the lantern-lit press side onto his face and robe.
     float pf=exp(-length(p-PC-vec3(-.35,.05,-.05))*1.1);
-    c+=HALO*.32*IMP*pf*max(dot(n,normalize(PC-p)),0.);
+    c+=HALO*.26*IMP*pf*max(dot(n,normalize(PC-p)),0.)*sh;
     return c;
   }
 
   vec3 q=p-PC;
-  float dif_p=max(dot(n,KL),0.);
-  float rim_p=pow(1.-max(dot(n,-d),0.),2.6);
-  float spec=pow(max(dot(reflect(d,n),KL),0.),28.);
-  float g=9.,gl=.9;
+  float g=9.;
 
-  // 6: Warm cream washi drifting etched pages.
+  // 6: Hand-made washi pages with real sumi ink, glowing warm when backlit by the doorway.
   if(m>5.5){
     vec2 u=bq.xy;
-    vec3 paper=vec3(.88,.82,.72)*(.90+.14*fb2(u*45.));
-    paper=mix(paper,vec3(.96,.90,.82),.25*dif_p);
-    float brd=abs(max(abs(u.x)-.205,abs(u.y)-.145))-.006;
-    float hdr=bar(u-vec2(-.04,.085),vec2(.105,.014));
-    float dot_d=length(u-vec2(.125,.085))-.020;
-    float l1=bar(u-vec2(-.01,.022),vec2(.145,.009));
-    float l2=bar(u-vec2(-.025,-.022),vec2(.13,.009));
-    float l3=bar(u-vec2(-.015,-.066),vec2(.14,.009));
-    float l4=bar(u-vec2(-.04,-.110),vec2(.11,.009));
-    g=min(min(brd,min(hdr,dot_d)),min(min(l1,l2),min(l3,l4)));
-    float ink_m=1.-smoothstep(.003,.008,g);
-    vec3 c=mix(paper,vec3(.12,.07,.08),ink_m*.72);
-    return etch(c*(.58+.42*ao2),g,t,.95+.75*PGLOW);
+    vec3 paper=vec3(.87,.79,.64)*(.88+.14*fb2(u*36.)+.07*fb2(u*128.));
+    // Thin washi transmits warm daylight from behind.
+    float back=max(dot(-n,normalize(vec3(.25,.38,1.))),0.);
+    paper+=vec3(1.,.58,.32)*back*.20*(.4+.6*PGLOW);
+    vec3 nb=bump(p,n,vec3(64.),.035);
+    vec3 c=lit(p,nb,d,paper,.9,.06,ao2,sh);
+    float brd=abs(max(abs(u.x)-.205,abs(u.y)-.145))-.0045;
+    float hdr=bar(u-vec2(-.045,.085),vec2(.100,.013));
+    float seal=abs(max(abs(u.x-.125),abs(u.y-.085))-.017);
+    float l1=bar(u-vec2(-.010,.022),vec2(.140,.0075));
+    float l2=bar(u-vec2(-.025,-.022),vec2(.125,.0075));
+    float l3=bar(u-vec2(-.015,-.066),vec2(.135,.0075));
+    float l4=bar(u-vec2(-.040,-.110),vec2(.105,.0075));
+    g=min(min(brd,min(hdr,seal)),min(min(l1,l2),min(l3,l4)));
+    float ink_m=1.-smoothstep(.002,.0055,g);
+    ink_m*=.80+.15*fb2(u*180.);
+    c=mix(c,vec3(.115,.065,.058),ink_m*.82);
+    // Red vermilion hanko seal on the top corner.
+    c=mix(c,vec3(.52,.075,.07)*(.55+.55*max(dot(nb,KL),0.)),1.-smoothstep(.004,.008,seal));
+    return c;
   }
 
-  // 5: Glossy crimson urushi lacquer fountain-nib platen.
+  // 5: Glossy crimson urushi lacquer fountain-nib platen with gold inlay.
   if(m>4.5){
     vec3 nq=q; nq.y+=DROP*.24;
     vec3 nn=nq-vec3(0.,.30,0.);
-    float cc_spec=pow(max(dot(reflect(d,n),KL),0.),42.);
-    vec3 lac=vec3(.48,.04,.06)*(.34+.88*dif_p)*(.50+.50*ao2);
-    lac+=vec3(1.,.86,.78)*cc_spec*.58+vec3(1.,.55,.45)*rim_p*.28;
-    // Subtle gold trim along the platen front bar.
+    vec3 nb=bump(p,n,vec3(40.),.022);
+    vec3 alb=vec3(.47,.045,.055)*(.93+.10*fb2(nn.xy*17.));
+    float eye_ring=abs(length(nn.xy-vec2(0.,-.04))-.085)-.017;
+    float slit_e=max(abs(abs(nn.x)-.025)-.010,max(.02-nn.y,nn.y-.27));
+    float pbar=max(bar(nq.xy-vec2(0.,.02),vec2(.22,.016)),abs(nq.z)-.39);
     float gtrim=1.-smoothstep(.006,.014,abs(nq.y-.02));
     gtrim*=smoothstep(.34,.38,abs(nq.z));
-    lac=mix(lac,vec3(.88,.66,.28),gtrim*.65);
-    float eye_ring=abs(length(nn.xy-vec2(0.,-.04))-.085)-.017;
-    float slit_e=max(abs(abs(nn.x)-.025)-.01,max(.02-nn.y,nn.y-.27));
-    float pbar=max(bar(nq.xy-vec2(0.,.02),vec2(.22,.016)),abs(nq.z)-.39);
     g=min(min(eye_ring,slit_e),pbar);
-    gl=1.05+1.85*IMP+.45*sweep(p.y);
-    lac+=HALO*.38*IMP*exp(-length(nn.xy-vec2(0.,-.04))*4.5);
-    return etch(lac,g,t,gl);
+    float inlay=1.-smoothstep(.002,.007,g);
+    inlay=max(inlay,gtrim);
+    alb=mix(alb,vec3(.86,.62,.25),inlay*.92);
+    float rough=mix(.16,.24,inlay);
+    float spec=mix(1.15,1.25,inlay);
+    vec3 c=lit(p,nb,d,alb,rough,spec,ao2,sh);
+    // Sharp clear-coat highlight of the lantern on the lacquer.
+    c+=vec3(1.,.72,.45)*pow(max(dot(reflect(d,n),KL),0.),110.)*.55*sh*ao2;
+    // Brief warm glint in the engraved nib when the impression lands.
+    c+=HALO*.18*IMP*exp(-length(nn.xy-vec2(0.,-.04))*3.6);
+    return c;
   }
 
   // 4: Steel threaded spindle, brushed brass hub, forged iron lever & cherrywood drop-handle.
   if(m>3.5){
     if(length(q.xz)<.11&&p.y<HUB.y-.07){
-      vec3 steel=vec3(.24,.26,.30)*(.36+.88*dif_p)*(.55+.45*ao2);
-      steel+=vec3(.92,.94,.98)*pow(max(dot(reflect(d,n),KL),0.),36.)*.62;
-      float th=abs(fract(p.y*9.+atan(q.z,q.x)/6.283185)-.5)*.11-.013;
-      return etch(steel,th,t,.85+.7*IMP);
+      float ph=p.y*56.5+atan(q.z,q.x)*9.-DROP*10.;
+      float th=.5+.5*sin(ph);
+      vec3 steel=vec3(.26,.28,.32)*mix(.55,1.08,th);
+      n=normalize(n+vec3(cos(ph),0.,cos(ph))*.055);
+      return lit(p,n,d,steel,.24,.95,ao2,sh);
     }
     if(length(p-HUB)<.145){
-      vec3 brass=vec3(.72,.52,.22)*(.34+.92*dif_p)*(.50+.50*ao2);
-      brass+=vec3(1.,.88,.64)*pow(max(dot(reflect(d,n),KL),0.),32.)*.65;
+      vec3 brass=vec3(.80,.60,.27);
       float ring=abs(length(p-HUB)-.13)-.006;
-      return etch(brass,ring,t,.75+.5*IMP);
+      float ringm=1.-smoothstep(-.002,.003,ring);
+      brass=mix(brass,vec3(.20,.13,.06),ringm*.75);
+      return lit(p,n,d,brass,.20,1.05,ao2,sh);
     }
     if(p.y<=LTIP.y-.05){
       if(length(p-GRIP)<.062){
-        vec3 brass=vec3(.72,.52,.22)*(.34+.90*dif_p)*(.52+.48*ao2);
-        return brass+vec3(1.,.88,.64)*spec*.55;
+        vec3 brass=vec3(.80,.60,.27);
+        return lit(p,n,d,brass,.22,1.0,ao2,sh);
       }
       float wg=fb2(vec2(p.x*18.+p.z*18.,p.y*6.));
-      vec3 cherry=mix(vec3(.28,.11,.055),vec3(.44,.19,.095),smoothstep(.20,.80,wg));
-      return cherry*(.32+.88*dif_p)*(.50+.50*ao2)+vec3(1.,.78,.58)*spec*.32;
+      vec3 cherry=mix(vec3(.26,.105,.05),vec3(.46,.215,.10),smoothstep(.20,.80,wg));
+      vec3 nb=bump(p,n,vec3(40.,10.,40.),.07);
+      return lit(p,nb,d,cherry,.42,.50,ao2,sh);
     }
-    vec3 iron=vec3(.12,.11,.13)*(.36+.88*dif_p)*(.52+.48*ao2);
-    iron+=vec3(.96,.88,.82)*pow(max(dot(reflect(d,n),KL),0.),34.)*.52;
-    return iron+vec3(1.,.70,.44)*rim_p*.20;
+    vec3 iron=vec3(.105,.10,.115);
+    vec3 nb=bump(p,n,vec3(48.),.05);
+    return lit(p,nb,d,iron,.40,.78,ao2,sh);
   }
 
-  // 2: Keyaki hardwood trestle stand & brushed cast-iron type bed.
+  // 2: Keyaki hardwood trestle stand & brushed cast-iron type bed with inked forme.
   if(m<2.5){
     if(q.y<-.44){
       float vert=(q.y>-.94&&abs(q.x)>.65)?1.:0.;
       float wg=vert>.5?fb2(vec2(q.z*24.,q.y*6.)):fb2(vec2(q.x*6.,q.z*22.));
-      vec3 wood=mix(vec3(.18,.09,.05),vec3(.32,.17,.095),smoothstep(.20,.82,wg));
+      vec3 wood=mix(vec3(.20,.095,.045),vec3(.42,.21,.10),smoothstep(.20,.82,wg));
       // Subtle dark mortise-tenon pegs on the trestle legs.
       vec2 peg=vec2(abs(q.x)-.78,abs(q.y+.82));
       float peg_m=1.-smoothstep(.014,.022,length(peg));
-      wood=mix(wood,vec3(.07,.035,.02),peg_m*.75);
-      vec3 c=wood*(.32+.86*dif_p)*(.50+.50*ao2)+vec3(.98,.76,.54)*spec*.22+vec3(1.,.68,.38)*rim_p*.16;
-      return c+HALO*.28*IMP*exp(-length(q.xz)*2.2);
+      wood=mix(wood,vec3(.06,.03,.018),peg_m*.75);
+      vec3 nb=bump(p,n,vert>.5?vec3(34.,8.,34.):vec3(8.,8.,34.),.06);
+      return lit(p,nb,d,wood,.44,.48,ao2,sh);
     }
-    vec3 bed=vec3(.11,.11,.13)*(.34+.88*dif_p)*(.52+.48*ao2);
-    bed+=vec3(.92,.90,.94)*spec*.45;
+    vec3 bed=vec3(.145,.15,.165);
+    vec3 nb=bump(p,n,vec3(72.),.035);
+    float rough=.48,spec=.62;
+    // Engraved brass maker's plate on the front of the bed.
+    if(q.z<-.42&&abs(q.x)<.23&&abs(q.y+.385)<.036){
+      float pb=max(abs(q.x)-.215,abs(q.y+.385)-.027);
+      float edge=1.-smoothstep(-.004,.004,pb);
+      bed=mix(vec3(.78,.58,.26),vec3(.16,.10,.05),edge*.85);
+      rough=.24; spec=1.05;
+    }
     if(q.y>-.31){
+      // Raised type chase: damp ink in the forme and a worn brass edge around it.
       float chase=abs(max(abs(q.x)-.68,abs(q.z)-.34))-.015;
       float lines=max(abs(fract(q.z*7.5)-.5)*.13-.012,max(abs(q.x)-.54,abs(q.z)-.24));
-      float ring=abs(length(q.xz)-(.16+.72*(1.-IMP)))-.025;
-      g=min(chase,lines);
-      if(IMP>.02)g=min(g,ring);
-      gl=.95+1.7*IMP;
+      float groove=1.-smoothstep(-.004,.004,min(chase,lines));
+      float wear=1.-smoothstep(.003,.009,abs(chase));
+      bed=mix(bed,vec3(.035,.03,.04),groove*.62);
+      bed=mix(bed,vec3(.62,.50,.30),wear*.55);
+      rough=mix(rough,.24,groove*.6);
+      spec=mix(spec,.9,groove*.4);
     }else{
-      g=abs(q.y+.39)-.010; gl=.6+.5*IMP;
+      float band=1.-smoothstep(.006,.014,abs(q.y+.39));
+      bed=mix(bed,vec3(.24,.20,.15),band*.35);
     }
-    bed+=HALO*.42*IMP*exp(-length(q.xz)*2.2);
-    return etch(bed,g,t,gl);
+    vec3 c=lit(p,nb,d,bed,rough,spec,ao2,sh);
+    c+=HALO*.32*IMP*exp(-length(q.xz)*2.2);
+    return c;
   }
 
-  // 3: Forged gunmetal-crimson iron cheek pillars, crown crossbeam & gleaming brass rivets.
+  // 3: Forged iron cheek pillars, crown crossbeam, carved flutes & brass rivets.
   vec3 fq=q; fq.x=abs(fq.x);
   float riv_d=min(length(vec3(fq.x-.76,abs(q.y-.62)-.04,abs(q.z)-.15)),length(vec3(fq.x-.76,abs(q.y-.10)-.34,abs(q.z)-.12)));
   if(riv_d<.032){
-    vec3 brass=vec3(.78,.58,.26)*(.34+.92*dif_p)*(.55+.45*ao2);
-    return brass+vec3(1.,.90,.66)*pow(max(dot(reflect(d,n),KL),0.),36.)*.72;
+    vec3 brass=vec3(.82,.62,.28);
+    return lit(p,n,d,brass,.22,1.05,ao2,sh);
   }
-  vec3 frm=vec3(.16,.045,.055)*(.34+.90*dif_p)*(.50+.50*ao2);
-  frm+=vec3(.96,.78,.72)*spec*.42+vec3(1.,.68,.44)*rim_p*.24;
+  vec3 frm=mix(vec3(.13,.05,.055),vec3(.105,.095,.11),smoothstep(.55,.72,q.y));
   float flute=max(abs(fq.x-.76)-.018,max(abs(q.y-.10)-.44,abs(q.z)-.13));
   float crown=abs(max(abs(q.x)-.80,abs(q.y-.62)-.055))-.014;
-  g=min(flute,crown);
-  gl=.75+1.1*sweep(p.y)+.5*IMP;
-  return etch(frm,g,t,gl);
+  float fg=min(flute,crown);
+  float recess=1.-smoothstep(-.006,.002,fg);
+  float gilt=1.-smoothstep(.0025,.0065,abs(fg+.009));
+  frm=mix(frm,frm*.45,recess*.75);
+  frm=mix(frm,vec3(.72,.53,.24),gilt*.70);
+  vec3 nb=bump(p,n,vec3(46.),.045);
+  vec3 c=lit(p,nb,d,frm,.38+mix(0.,.12,recess),mix(.8,.3,recess),ao2,sh);
+  c+=HALO*.10*IMP*exp(-length(fq.xz)*2.2);
+  return c;
 }
 "##
 
